@@ -126,6 +126,7 @@
       runCheckbox.checked = true;
       setLocked(true);
       compileAll();
+      if (window.C2HDL) window.C2HDL.run(); // ASM -> binario -> VHDL
     };
     reader.readAsText(file, "UTF-8");
   }

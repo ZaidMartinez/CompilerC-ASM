@@ -1,6 +1,19 @@
 (() => {
+  /* -------------------------------------------------------------------
+     Pipeline C2HDL:  C -> ASM -> BINARIO -> VHDL
+       cToAsm    : compiler.js     (window.C2ASM, ya incluido en la página)
+       asmToBin  : asm-to-bin.js   (se registra con C2HDL.register)
+       binToVhdl : generador de la ROM de instrucciones (definido aquí)
+     Se procesan las 3 ISAs a la vez, así al cambiar de arquitectura la
+     página ya tiene las salidas listas.
+     ------------------------------------------------------------------- */
+  const ISAS = ["riscv", "mips", "arm"];
+  const ISA_NAMES = { riscv: "RISC-V", mips: "MIPS", arm: "ARM" };
+
   const backends = {
+    cToAsm: null,
     asmToBin: null,
+    binToVhdl: null,
   };
 
   const editor = document.getElementById("c-editor");
@@ -8,12 +21,19 @@
   const errorBox = document.getElementById("compile-error");
   const isaRadios = document.querySelectorAll('input[name="isa"]');
 
+  // Resultado de la última ejecución por ISA: { error: { stage, message } | null }
+  let results = {};
+
   function getActiveIsa() {
     if (document.getElementById("isa-mips").checked) return "mips";
     if (document.getElementById("isa-arm").checked) return "arm";
     return "riscv";
   }
 
+  const escHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  // ---------- Caja de error (solo errores de ensamblado / VHDL) ----------
+  // Los errores del código C los muestra app.js en la línea de estado del editor.
   function clearError() {
     if (!errorBox) return;
     errorBox.hidden = true;
@@ -26,68 +46,195 @@
     errorBox.textContent = `✖ Error de compilación: ${message}`;
   }
 
-  function renderAsm(isa, asmText) {
-    const pre = document.querySelector(`.tab-pane[data-pane="asm"] pre[data-isa="${isa}"]`);
-    if (pre && typeof asmText === "string") {
-      // Si el backend devuelve HTML resaltado usa innerHTML; si devuelve texto plano usa textContent
-      pre.textContent = asmText;
+  function showActiveError() {
+    clearError();
+    const r = results[getActiveIsa()];
+    if (r && r.error && r.error.stage !== "c") {
+      showError(`${ISA_NAMES[getActiveIsa()]} · ${r.error.message}`);
     }
   }
 
+  // ---------- Estado "OK ✔ / ERROR ✖" de cada pestaña ----------
+  function setPaneStatus(pane, ok) {
+    const el = document.querySelector(`.tab-pane[data-pane="${pane}"] .pane-status`);
+    if (el) el.textContent = ok ? "OK ✔" : "ERROR ✖";
+  }
+
+  // ---------- Renderizado por etapa ----------
+  function renderAsm(isa, asmResult) {
+    const pre = document.querySelector(`.tab-pane[data-pane="asm"] pre[data-isa="${isa}"]`);
+    if (!pre) return;
+    // Si el backend entrega HTML resaltado se usa innerHTML; si no, texto plano
+    if (asmResult && typeof asmResult.html === "string") pre.innerHTML = asmResult.html;
+    else if (typeof asmResult === "string") pre.textContent = asmResult;
+    else if (asmResult && typeof asmResult.asm === "string") pre.textContent = asmResult.asm;
+  }
+
+  function binTbody(isa) {
+    return document.querySelector(`.tab-pane[data-pane="bin"] .table-wrap[data-isa="${isa}"] tbody`);
+  }
+
   function renderBinary(isa, rows) {
-    const tbody = document.querySelector(`.tab-pane[data-pane="bin"] .table-wrap[data-isa="${isa}"] tbody`);
+    const tbody = binTbody(isa);
     if (!tbody || !Array.isArray(rows)) return;
-    tbody.innerHTML = rows.map(r => `
+    tbody.innerHTML = rows.map((r) => `
       <tr>
-        <td>${r.addr}</td>
-        <td>${r.bin}</td>
-        <td>${r.hex}</td>
-        <td>${r.inst}</td>
+        <td>${escHtml(r.addr)}</td>
+        <td>${escHtml(r.bin)}</td>
+        <td>${escHtml(r.hex)}</td>
+        <td>${escHtml(r.inst)}</td>
       </tr>
     `).join("");
   }
 
+  function renderBinaryMessage(isa, message) {
+    const tbody = binTbody(isa);
+    if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="bin-error">${escHtml(message)}</td></tr>`;
+  }
+
+  // Resaltado de sintaxis VHDL (mismas clases que el resto: k, n, c)
+  const VHDL_TOKEN = /(x"[0-9A-Fa-f]+")|\b(library|use|all|entity|is|port|in|out|downto|end|architecture|of|type|array|to|constant|begin|others|signal|process)\b|\b(\d+)\b/gi;
+  function highlightVhdl(text) {
+    return text.split("\n").map((line) => {
+      const i = line.indexOf("--");
+      const code = i >= 0 ? line.slice(0, i) : line;
+      const comment = i >= 0 ? line.slice(i) : "";
+      const html = escHtml(code).replace(VHDL_TOKEN, (m, hex, kw, num) => {
+        if (hex) return `<span class="n">${hex}</span>`;
+        if (kw) return `<span class="k">${kw}</span>`;
+        return `<span class="n">${num}</span>`;
+      });
+      return html + (comment ? `<span class="c">${escHtml(comment)}</span>` : "");
+    }).join("\n");
+  }
+
   function renderVhdl(isa, vhdlText) {
     const pre = document.querySelector(`.tab-pane[data-pane="vhdl"] pre[data-isa="${isa}"]`);
-    if (pre && typeof vhdlText === "string") {
-      pre.textContent = vhdlText;
+    if (pre && typeof vhdlText === "string") pre.innerHTML = highlightVhdl(vhdlText);
+  }
+
+  function renderVhdlMessage(isa, message) {
+    const pre = document.querySelector(`.tab-pane[data-pane="vhdl"] pre[data-isa="${isa}"]`);
+    if (pre) pre.innerHTML = `<span class="c">${escHtml("-- " + message)}</span>`;
+  }
+
+  // ---------- Etapa 3: binario -> VHDL (ROM de instrucciones) ----------
+  // Una palabra de 32 bits por posición; `addr` es el índice de palabra (PC / 4).
+  function generateVhdl(rows, isa) {
+    const words = rows.map((r) => r.hex);
+    let depth = 256;
+    while (depth <= words.length) depth *= 2; // siempre queda al menos una posición para "others"
+    const addrBits = Math.log2(depth);
+
+    const entries = rows.map((r, i) => {
+      const label = String(r.inst).replace(/\s+/g, " ").trim();
+      return `    ${i} => x"${r.hex}",  -- ${r.addr}: ${label}`;
+    });
+
+    return [
+      `-- C2HDL · ${ISA_NAMES[isa]} · ${words.length} palabra(s) de 32 bits`,
+      "library IEEE;",
+      "use IEEE.STD_LOGIC_1164.ALL;",
+      "use IEEE.NUMERIC_STD.ALL;",
+      "",
+      "entity inst_mem is",
+      `  port ( addr : in  std_logic_vector(${addrBits - 1} downto 0);`,
+      "         inst : out std_logic_vector(31 downto 0) );",
+      "end inst_mem;",
+      "",
+      "architecture rtl of inst_mem is",
+      `  type rom_t is array (0 to ${depth - 1}) of std_logic_vector(31 downto 0);`,
+      "  constant ROM : rom_t := (",
+      ...entries,
+      "    others => (others => '0') );",
+      "begin",
+      "  inst <= ROM(to_integer(unsigned(addr)));",
+      "end rtl;",
+    ].join("\n");
+  }
+
+  // ---------- Ejecución del flujo para una ISA ----------
+  function runForIsa(isa, source) {
+    // Etapa 1: C -> ASM
+    let asmText;
+    try {
+      const asmResult = backends.cToAsm(source, isa);
+      asmText = typeof asmResult === "string" ? asmResult : asmResult.asm;
+      renderAsm(isa, asmResult);
+    } catch (err) {
+      // El error del código C ya lo muestra app.js (pestaña ASM y línea de estado)
+      const where = err && err.line ? `línea ${err.line}: ` : "";
+      const msg = `No hay binario: falló la compilación de C (${where}${err.message || err})`;
+      renderBinaryMessage(isa, msg);
+      renderVhdlMessage(isa, msg);
+      setPaneStatus("bin", false);
+      setPaneStatus("vhdl", false);
+      return { error: { stage: "c", message: err.message || String(err) } };
     }
+
+    // Etapa 2: ASM -> Binario
+    let binRows;
+    try {
+      if (typeof backends.asmToBin !== "function") throw new Error("el módulo ASM → binario no está cargado");
+      binRows = backends.asmToBin(asmText, isa);
+      renderBinary(isa, binRows);
+      setPaneStatus("bin", true);
+    } catch (err) {
+      const msg = err.message || String(err);
+      renderBinaryMessage(isa, `Error al ensamblar: ${msg}`);
+      renderVhdlMessage(isa, `No hay VHDL: falló el ensamblado (${msg})`);
+      setPaneStatus("bin", false);
+      setPaneStatus("vhdl", false);
+      return { error: { stage: "bin", message: msg } };
+    }
+
+    // Etapa 3: Binario -> VHDL
+    try {
+      if (typeof backends.binToVhdl === "function") {
+        renderVhdl(isa, backends.binToVhdl(binRows, isa));
+        setPaneStatus("vhdl", true);
+      }
+    } catch (err) {
+      const msg = err.message || String(err);
+      renderVhdlMessage(isa, `Error al generar VHDL: ${msg}`);
+      setPaneStatus("vhdl", false);
+      return { error: { stage: "vhdl", message: msg } };
+    }
+
+    return { error: null };
   }
 
   function executePipeline() {
     clearError();
     if (!runCheckbox.checked) return;
-
-    const isa = getActiveIsa();
-    const source = editor.value;
-
-    try {
-      // Etapa 1: C -> ASM
-      if (typeof backends.cToAsm === "function") {
-        const asmResult = backends.cToAsm(source, isa);
-        const asmText = typeof asmResult === "string" ? asmResult : asmResult.asm;
-        renderAsm(isa, asmText);
-
-        // Etapa 2: ASM -> Binario 
-        if (typeof backends.asmToBin === "function") {
-          const binRows = backends.asmToBin(asmText, isa);
-          renderBinary(isa, binRows);
-
-          // Etapa 3: Binario -> VHDL 
-          if (typeof backends.binToVhdl === "function") {
-            const vhdlText = backends.binToVhdl(binRows, isa);
-            renderVhdl(isa, vhdlText);
-          }
-        }
-      }
-    } catch (err) {
-      showError(err.message || String(err));
+    if (typeof backends.cToAsm !== "function") {
+      showError("el compilador C → ASM no está cargado");
+      return;
     }
+
+    const source = editor.value;
+    results = {};
+    ISAS.forEach((isa) => { results[isa] = runForIsa(isa, source); });
+    showActiveError();
   }
 
-  // Recompilar al pulsar COMPILAR o al cambiar de arquitectura con la compilación activa
+  // ---------- Conexión de las etapas por defecto ----------
+  if (window.C2ASM && typeof window.C2ASM.compile === "function") {
+    backends.cToAsm = (source, isa) => {
+      const r = window.C2ASM.compile(source, isa);
+      return { asm: r.text, html: r.html };
+    };
+  }
+  backends.binToVhdl = generateVhdl;
+
+  // ---------- Disparadores ----------
+  // Compilar / reiniciar, cambio de código y carga de archivos (app.js llama a run())
   runCheckbox.addEventListener("change", executePipeline);
-  isaRadios.forEach(radio => radio.addEventListener("change", executePipeline));
+  editor.addEventListener("input", executePipeline);
+  // Al cambiar de arquitectura solo se actualiza el mensaje de error: las 3 ISAs ya están listas
+  isaRadios.forEach((radio) => radio.addEventListener("change", () => {
+    if (runCheckbox.checked) showActiveError();
+  }));
 
   // API pública para conectar módulos externos
   window.C2HDL = {

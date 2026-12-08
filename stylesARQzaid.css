@@ -703,6 +703,7 @@ pre[data-isa] { display: none; }
 .bin td:nth-child(2) { color: var(--accent); letter-spacing: .05em; }
 .bin td:nth-child(3) { color: var(--warn); }
 .bin tbody tr:hover { background: var(--accent-dim); }
+.bin td.bin-error { color: #ffb4ae; white-space: normal; letter-spacing: 0; }
 
 /* Simulación */
 .wave {
