@@ -16,6 +16,33 @@
   const runCheckbox = document.getElementById("run");
   const baseNames = document.querySelectorAll(".out-basename");
 
+  // ---------- Editor: altura automática y bloqueo al compilar ----------
+  function autosize() {
+    editor.style.height = "auto";
+    editor.style.height = editor.scrollHeight + 2 + "px";
+  }
+
+  function setLocked(locked) {
+    editor.readOnly = locked;
+    uploadBtn.disabled = locked;
+    resetBtn.disabled = locked;
+    dropZone.classList.toggle("is-locked", locked);
+  }
+
+  editor.addEventListener("input", autosize);
+  window.addEventListener("resize", autosize);
+
+  // Estado inicial: código por defecto y SIN compilar (también al recargar o volver
+  // con "atrás", donde el navegador suele restaurar el checkbox y el texto anteriores)
+  function initialState() {
+    editor.value = DEFAULT_CODE;
+    runCheckbox.checked = false;
+    setLocked(false);
+    autosize();
+  }
+  initialState();
+  window.addEventListener("pageshow", (e) => { if (e.persisted) initialState(); });
+
   // ---------- Compilador C -> ASM (compiler.js) ----------
   const ISA_NAMES = { riscv: "RISC-V", mips: "MIPS", arm: "ARM" };
   const asmStatus = document.querySelector('.tab-pane[data-pane="asm"] .pane-status');
@@ -64,7 +91,10 @@
     updateStatus();
   }
 
-  runCheckbox.addEventListener("change", () => { if (runCheckbox.checked) compileAll(); });
+  runCheckbox.addEventListener("change", () => {
+    setLocked(runCheckbox.checked);
+    if (runCheckbox.checked) compileAll();
+  });
   editor.addEventListener("input", () => { if (runCheckbox.checked) compileAll(); });
   document.querySelectorAll('input[name="isa"]').forEach((r) => r.addEventListener("change", () => {
     if (runCheckbox.checked) updateStatus();
@@ -80,7 +110,7 @@
   }
 
   function loadSourceFile(file) {
-    if (!file) return;
+    if (!file || runCheckbox.checked) return; // editor bloqueado
     const validExt = /\.(c|h|txt)$/i.test(file.name);
     if (!validExt) {
       editorStatus.innerHTML = `Formato no válido (<b>${file.name}</b>). Usa un archivo <code>.c</code>.`;
@@ -90,9 +120,11 @@
     const reader = new FileReader();
     reader.onload = (e) => {
       editor.value = e.target.result;
+      autosize();
       setProjectFilename(file.name);
       // Activa automáticamente el flujo de compilación al cargar un archivo
       runCheckbox.checked = true;
+      setLocked(true);
       compileAll();
     };
     reader.readAsText(file, "UTF-8");
@@ -108,8 +140,10 @@
   // Botón "LIMPIAR"
   resetBtn.addEventListener("click", () => {
     editor.value = DEFAULT_CODE;
+    autosize();
     setProjectFilename("main.c");
     runCheckbox.checked = false;
+    setLocked(false);
     editorStatus.innerHTML = `Editor restaurado a <b>main.c</b>.`;
   });
 

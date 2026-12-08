@@ -13,7 +13,7 @@
   <input type="radio" name="isa" id="isa-mips">
   <input type="radio" name="isa" id="isa-arm">
 
-  <input type="checkbox" id="run">
+  <input type="checkbox" id="run" autocomplete="off">
 
   <input type="radio" name="tab" id="tab-asm" checked>
   <input type="radio" name="tab" id="tab-bin">
@@ -103,16 +103,23 @@
 
         <div class="editor-body">
           <div class="drop-overlay" aria-hidden="true">Suelta aquí tu archivo <b>.c</b> para cargarlo</div>
-          <textarea id="c-editor" class="editor" spellcheck="false" rows="7" aria-label="Editor de código C" placeholder="Escribe código en C o arrastra aquí un archivo .c...">int main() {
-</textarea>
+          <textarea id="c-editor" class="editor" spellcheck="false" rows="7" autocomplete="off" aria-label="Editor de código C" placeholder="Escribe código en C o arrastra aquí un archivo .c...">int main() {
+    int a = 5;
+    int b = 3;
+    int c = a + b;
+    return c;
+}</textarea>
         </div>
       </div>
       <p class="hint" id="editor-status">Puedes escribir directamente, pulsar <b>↑ CARGAR .C</b> o arrastrar un archivo <code>.c</code> al recuadro.</p>
       <div class="compile-error" id="compile-error" hidden></div>
     </section>
 
+    <!-- Zona de trabajo: proceso (izquierda) + resultados (derecha) -->
+    <div class="workspace">
+
     <!-- 03. Proceso de compilación -->
-    <section class="panel">
+    <section class="panel steps-panel">
       <h2 class="section-title">03. Proceso de compilación</h2>
       <ol class="steps-list">
         <li>
@@ -337,18 +344,7 @@
       <p class="results-note">Puedes descargar el ensamblador (<code>.s</code> / <code>.asm</code>) o la memoria de instrucciones (<code>.vhdl</code>) según la arquitectura elegida.</p>
     </section>
 
-    <!-- Roadmap -->
-    <section class="panel">
-      <h2 class="section-title">// Roadmap del proyecto</h2>
-      <ul class="road">
-        <li class="done">Maqueta HTML + CSS + carga/descarga de archivos</li>
-        <li>Analizador léxico y sintáctico de C (JavaScript)</li>
-        <li>Generador de ensamblador por ISA</li>
-        <li>Ensamblador → código máquina binario</li>
-        <li>Exportar archivo .vhdl con código compilado</li>
-        <li>Simulador del procesador en el navegador</li>
-      </ul>
-    </section>
+    </div><!-- /.workspace -->
 
     <footer class="foot">
       <span>C2HDL · Arquitectura y Organización de Computadoras</span>
@@ -360,6 +356,6 @@
   <script src="Ensamblador/compiler.js"></script>
   <script src="app.js"></script>
   <script src="pipeline.js"></script>
-  <script src="js/asm-to-bin.js"></script>
+  <script src="binario/asm-to-bin.js"></script>
 </body>
 </html>

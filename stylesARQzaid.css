@@ -134,7 +134,7 @@ body::after {
 .shell {
   position: relative;
   z-index: 2;
-  max-width: 960px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 28px 20px 52px;
   color: var(--text);
@@ -446,7 +446,21 @@ body::after {
   font-size: .9rem;
   line-height: 1.65;
   tab-size: 4;
-  resize: vertical;
+  resize: none;
+  overflow: hidden;
+  min-height: 11.5em;
+  transition: opacity .2s, border-color .2s, background .2s;
+}
+/* Editor bloqueado mientras la compilación está activa */
+.editor:read-only {
+  cursor: not-allowed;
+  opacity: .72;
+  background: rgba(0, 0, 0, .35);
+}
+.btn-tool:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 .editor:focus {
   outline: none;
@@ -458,8 +472,6 @@ body::after {
   font-size: .78rem;
   color: var(--muted);
 }
-<<<<<<< HEAD:compiladorARQ/stylesARQzaid.css
-=======
 .compile-error {
   margin-top: 10px;
   padding: 10px 14px;
@@ -469,9 +481,18 @@ body::after {
   color: #ffb4ae;
   font-size: .82rem;
 }
-
->>>>>>> de48b44600f2920e404e494a039377eeebfccc39:compiladorARQ/compiladorARQzaid/stylesARQzaid.css
 .hint b, .hint code { color: var(--text); }
+
+/* ---------- Zona de trabajo: proceso + resultados ---------- */
+.workspace {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.workspace > .panel { margin-bottom: 22px; min-width: 0; }
+.steps-panel { padding: 16px 16px; }
+.steps-panel .section-title { font-size: .95rem; margin-bottom: 10px; }
 
 /* ---------- 03. Proceso de compilación ---------- */
 .steps-list {
@@ -483,22 +504,22 @@ body::after {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 4px;
+  gap: 8px;
+  padding: 9px 2px;
   border-bottom: 1px solid var(--line);
   transition: padding-left .15s;
 }
-.steps-list li:last-child { border-bottom: 0; padding-bottom: 4px; }
-.steps-list li:first-child { padding-top: 4px; }
-.steps-list li:hover { padding-left: 8px; }
+.steps-list li:last-child { border-bottom: 0; padding-bottom: 2px; }
+.steps-list li:first-child { padding-top: 2px; }
+.steps-list li:hover { padding-left: 6px; }
 
-.step-label { font-size: .92rem; color: var(--text); }
+.step-label { font-size: .8rem; color: var(--text); }
 .step-tag {
-  padding: 4px 11px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, .07);
   color: var(--muted);
-  font-size: .7rem;
+  font-size: .62rem;
   font-weight: 700;
   letter-spacing: .08em;
   white-space: nowrap;
@@ -768,23 +789,7 @@ pre[data-isa] { display: none; }
 }
 .results-note code { color: var(--text); }
 
-/* ---------- Roadmap y footer ---------- */
-.road {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.road li {
-  position: relative;
-  padding: 7px 0 7px 26px;
-  color: var(--muted);
-  border-bottom: 1px dashed rgba(255, 255, 255, .06);
-}
-.road li:last-child { border-bottom: 0; }
-.road li::before { content: "○"; position: absolute; left: 4px; }
-.road li.done { color: var(--text); }
-.road li.done::before { content: "●"; color: var(--accent); }
-
+/* ---------- Footer ---------- */
 .foot {
   display: flex;
   justify-content: space-between;
@@ -796,6 +801,9 @@ pre[data-isa] { display: none; }
 }
 
 /* ---------- Responsivo y accesibilidad ---------- */
+@media (max-width: 980px) {
+  .workspace { grid-template-columns: 1fr; }
+}
 @media (max-width: 720px) {
   .isa-row { grid-template-columns: 1fr; }
   .regs-grid { grid-template-columns: repeat(2, 1fr); }
