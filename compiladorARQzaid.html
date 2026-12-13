@@ -92,23 +92,37 @@
           </div>
           <div class="editor-actions">
             <input type="file" id="c-file-input" accept=".c,.h,.txt" hidden>
-            <button type="button" id="btn-upload" class="btn-tool" title="Cargar archivo .c">↑ CARGAR .C</button>
+            <button type="button" id="btn-upload" class="btn-tool" aria-expanded="false" aria-controls="preset-drawer" title="Elegir ejemplo o cargar archivo .c">↑ CARGAR .C ▾</button>
             <label for="run" class="btn-compile">
-              <span class="when-off">▶ COMPILAR</span>
-              <span class="when-on">■ REINICIAR</span>
+              <span class="when-off">COMPILAR</span>
+              <span class="when-on">REINICIAR</span>
             </label>
             <button type="button" id="btn-reset" class="btn-tool" title="Restaurar código de ejemplo">↻ LIMPIAR</button>
           </div>
         </div>
 
+        <!-- Panel desplegable de algoritmos precargados -->
+        <div class="preset-drawer" id="preset-drawer" hidden>
+          <p class="preset-title">&gt; Selecciona un algoritmo en C o carga un archivo local:</p>
+          <div class="preset-grid">
+            <button type="button" class="preset-btn" data-preset="default"><b>main.c</b><span>Suma básica (defecto)</span></button>
+            <button type="button" class="preset-btn" data-preset="multiplicacion"><b>multiplicacion.c</b><span>Multiplicación</span></button>
+            <button type="button" class="preset-btn" data-preset="division"><b>division.c</b><span>División entera</span></button>
+            <button type="button" class="preset-btn" data-preset="factorial"><b>factorial.c</b><span>Cálculo de factorial</span></button>
+            <button type="button" class="preset-btn" data-preset="fibonacci"><b>fibonacci.c</b><span>Serie de Fibonacci</span></button>
+            <button type="button" class="preset-btn" data-preset="burbuja"><b>burbuja.c</b><span>Ordenamiento burbuja</span></button>
+            <button type="button" class="preset-btn" data-preset="quicksort"><b>quicksort.c</b><span>Quick Sort</span></button>
+            <button type="button" class="preset-btn preset-other" id="btn-load-other"><b>↑ Cargar otro .c</b><span>Explorar carpeta local</span></button>
+          </div>
+        </div>
         <div class="editor-body">
-          <div class="drop-overlay" aria-hidden="true">Suelta aquí tu archivo <b>.c</b> para cargarlo</div>
-          <textarea id="c-editor" class="editor" spellcheck="false" rows="7" autocomplete="off" aria-label="Editor de código C" placeholder="Escribe código en C o arrastra aquí un archivo .c...">int main() {
-    int a = 5;
-    int b = 3;
-    int c = a + b;
-    return c;
-}</textarea>
+        <div class="drop-overlay" aria-hidden="true">Suelta aquí tu archivo <b>.c</b> para cargarlo</div>
+        <textarea id="c-editor" class="editor" spellcheck="false" rows="7" autocomplete="off" aria-label="Editor de código C" placeholder="Escribe código en C o arrastra aquí un archivo .c...">int main() {
+          int a = 5;
+          int b = 3;
+          int c = a + b;
+          return c;
+        }</textarea>
         </div>
       </div>
       <p class="hint" id="editor-status">Puedes escribir directamente, pulsar <b>↑ CARGAR .C</b> o arrastrar un archivo <code>.c</code> al recuadro.</p>
@@ -201,8 +215,13 @@
         <!-- Pestaña BINARIO -->
         <div class="tab-pane" data-pane="bin">
           <div class="pane-header">
-            <span class="pane-file"><span class="out-basename">main</span>.hex · 32 bits</span>
-            <span class="pane-status">OK ✔</span>
+            <span class="pane-file"><span class="out-basename">main</span>.bin · 32 bits</span>
+            <div class="pane-actions">
+              <button type="button" class="btn-export" data-download="bin" data-ext="bin">⬇ Descargar .bin</button>
+              <button type="button" class="btn-export" data-download="bin" data-ext="txt">⬇ Descargar .txt</button>
+              <button type="button" class="btn-export" data-copy="bin">⧉ Copiar</button>
+              <span class="pane-status">OK ✔</span>
+            </div>
           </div>
           <div class="table-wrap" data-isa="riscv">
             <table class="bin">
