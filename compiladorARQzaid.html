@@ -45,6 +45,21 @@
   </div>
 
   <main class="shell">
+    <!-- Selector flotante de arquitectura (solo visible al scrollear) -->
+    <aside class="isa-float" id="isa-float" aria-label="Cambio rápido de arquitectura">
+      <label for="isa-riscv" class="isa-mini-btn" data-card="riscv" title="RISC-V">
+        <span class="isa-swatch"></span>
+        <span class="isa-name">RISC-V</span>
+      </label>
+      <label for="isa-mips" class="isa-mini-btn" data-card="mips" title="MIPS">
+        <span class="isa-swatch"></span>
+        <span class="isa-name">MIPS</span>
+      </label>
+      <label for="isa-arm" class="isa-mini-btn" data-card="arm" title="ARM">
+        <span class="isa-swatch"></span>
+        <span class="isa-name">ARM</span>
+      </label>
+    </aside>
 
     <!-- Cabecera -->
     <header class="hero">
@@ -112,6 +127,11 @@
             <button type="button" class="preset-btn" data-preset="fibonacci"><b>fibonacci.c</b><span>Serie de Fibonacci</span></button>
             <button type="button" class="preset-btn" data-preset="burbuja"><b>burbuja.c</b><span>Ordenamiento burbuja</span></button>
             <button type="button" class="preset-btn" data-preset="quicksort"><b>quicksort.c</b><span>Quick Sort</span></button>
+            <button type="button" class="preset-btn" data-preset="suma_arreglo"><b>suma_arreglo.c</b><span>Suma de arreglo</span></button>
+            <button type="button" class="preset-btn" data-preset="maximo_arreglo"><b>maximo_arreglo.c</b><span>Máximo en arreglo</span></button>
+            <button type="button" class="preset-btn" data-preset="busqueda_binaria"><b>busqueda_binaria.c</b><span>Búsqueda binaria</span></button>
+            <button type="button" class="preset-btn" data-preset="invertir_arreglo"><b>invertir_arreglo.c</b><span>Invertir arreglo</span></button>
+            <button type="button" class="preset-btn" data-preset="insercion"><b>insercion.c</b><span>Ordenamiento inserción</span></button>
             <button type="button" class="preset-btn preset-other" id="btn-load-other"><b>↑ Cargar otro .c</b><span>Explorar carpeta local</span></button>
           </div>
         </div>
@@ -341,7 +361,12 @@
         </div>
       </div>
 
-      <p class="results-note">Puedes descargar el ensamblador (<code>.s</code> / <code>.asm</code>) o la memoria de instrucciones (<code>.vhdl</code>) según la arquitectura elegida.</p>
+      <div class="results-footer">
+        <p class="results-note">Puedes descargar el ensamblador (<code>.s</code> / <code>.asm</code>) o la memoria de instrucciones (<code>.vhdl</code>) según la arquitectura elegida.</p>
+        <a id="btn-sim-external" class="btn-sim-link" href="https://cpulator.01xz.net/?sys=rv32-de1soc" target="_blank" rel="noopener noreferrer" hidden>
+          ↗ Probar funcionamiento del ensamblador
+        </a>
+      </div>
     </section>
 
     </div><!-- /.workspace -->

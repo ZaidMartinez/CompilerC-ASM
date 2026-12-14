@@ -49,8 +49,12 @@
   function showActiveError() {
     clearError();
     const r = results[getActiveIsa()];
-    if (r && r.error && r.error.stage !== "c") {
-      showError(`${ISA_NAMES[getActiveIsa()]} · ${r.error.message}`);
+    if (r && r.error) {
+      const simBtn = document.getElementById("btn-sim-external");
+      if (simBtn) simBtn.hidden = true;
+      if (r.error.stage !== "c") {
+        showError(`${ISA_NAMES[getActiveIsa()]} · ${r.error.message}`);
+      }
     }
   }
 
