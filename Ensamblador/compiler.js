@@ -12,7 +12,7 @@
   'use strict';
 
   const HALT_AT_END = true;
-  const STACK_BASE = 0x1000;
+  const STACK_BASE = 0;
 
   class CompileError extends Error {
     constructor(msg, line, errors) {
