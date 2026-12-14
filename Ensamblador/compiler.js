@@ -12,6 +12,7 @@
   'use strict';
 
   const HALT_AT_END = true;
+  const STACK_BASE = 0x1000;
 
   class CompileError extends Error {
     constructor(msg, line, errors) {
@@ -586,7 +587,7 @@
   function backendRiscv(E, ctx) {
     const RR = { '+': 'add', '-': 'sub', '&': 'and', '|': 'or', '^': 'xor', '<<': 'sll', '>>': 'sra' };
     const jump = (L) => E('beq', ['x0', 'x0', L]);
-    const [T1, T2, T3, T4] = ['x1', 'x2', 'x3', 'x4'];
+    const [T1, T2, T3, T4] = ['x1', 'x17', 'x3', 'x4'];
 
     // Secuencia para cargar una constante de 32 bits sin lui: trozos de 10/11/11 bits
     function liSteps(val) {
@@ -671,7 +672,7 @@
       name: 'RISC-V RV32I (subconjunto de la CPU)', cc: '#', zero: 'x0', ret: 'a0',
       vars: ['x5', 'x6', 'x7', 'x8', 'x9',
              'x18', 'x19', 'x20', 'x21', 'x22', 'x23', 'x24', 'x25', 'x26', 'x27', 'x30', 'x31'],
-      temps: ['x11', 'x12', 'x13', 'x14', 'x15', 'x16', 'x17'],
+      temps: ['x11', 'x12', 'x13', 'x14', 'x15', 'x16'],
       abi: { x5: 't0', x6: 't1', x7: 't2', x8: 's0', x9: 's1',
              x18: 's2', x19: 's3', x20: 's4', x21: 's5', x22: 's6', x23: 's7', x24: 's8', x25: 's9',
              x26: 's10', x27: 's11', x30: 't5', x31: 't6', a0: 'x10' },
@@ -1190,6 +1191,15 @@
       const body = prog.body.body;
       body.forEach((s, i) => this.genStmtSafe(s, i === body.length - 1));
       this.popScope();
+
+      if (this.stackOffset > 0) {
+        const bodyLines = this.lines;
+        this.lines = [];
+        this.note = `base de pila en RAM (${hex(STACK_BASE)}) para arreglos`;
+        this.be.li(this.be.sp, STACK_BASE);
+        this.lines = this.lines.concat(bodyLines);
+      }
+
       if (this.finUsed || this.halt) this.label('fin');
       if (this.halt) { this.note = 'fin del programa: la CPU se queda aquí'; this.be.jump('fin'); }
     }
