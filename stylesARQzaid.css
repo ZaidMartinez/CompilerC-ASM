@@ -866,3 +866,161 @@ pre[data-isa] { display: none; }
   border-style: dashed;
   background: var(--accent-dim);
 }
+
+/* ---------- Selector flotante de arquitectura (scroll) ---------- */
+.isa-float {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .65);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-10px);
+  transition: opacity .2s ease, visibility .2s ease, transform .2s ease, padding .22s ease, border-color .2s ease;
+}
+
+.isa-float.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.isa-float:hover,
+.isa-float:focus-within {
+  padding: 8px 10px;
+  gap: 8px;
+  border-color: var(--accent);
+}
+
+.isa-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, padding .22s ease;
+}
+
+.isa-mini-btn[data-card="riscv"] { color: #00ff41; }
+.isa-mini-btn[data-card="mips"]  { color: #1ec8ff; }
+.isa-mini-btn[data-card="arm"]   { color: #ff8c00; }
+
+.isa-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: currentColor;
+  flex-shrink: 0;
+  opacity: .55;
+  transition: opacity .18s ease, box-shadow .18s ease;
+}
+
+.isa-name {
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 0;
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  transition: max-width .24s ease, opacity .2s ease, margin-left .24s ease;
+}
+
+/* Al pasar el cursor sobre el recuadro: crece y muestra los nombres */
+.isa-float:hover .isa-mini-btn,
+.isa-float:focus-within .isa-mini-btn {
+  padding: 5px 9px;
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+  background: rgba(0, 0, 0, .55);
+}
+
+.isa-float:hover .isa-name,
+.isa-float:focus-within .isa-name {
+  max-width: 68px;
+  margin-left: 6px;
+  opacity: 1;
+}
+
+.isa-float:hover .isa-swatch,
+.isa-float:focus-within .isa-swatch {
+  opacity: 1;
+}
+
+.isa-mini-btn:hover {
+  background: color-mix(in srgb, currentColor 16%, #000) !important;
+  border-color: currentColor !important;
+}
+
+/* Resaltar la arquitectura activa (tanto contraído como expandido) */
+#isa-riscv:checked ~ .shell .isa-mini-btn[data-card="riscv"] .isa-swatch,
+#isa-mips:checked  ~ .shell .isa-mini-btn[data-card="mips"]  .isa-swatch,
+#isa-arm:checked   ~ .shell .isa-mini-btn[data-card="arm"]   .isa-swatch {
+  opacity: 1;
+  box-shadow: 0 0 8px currentColor;
+}
+
+#isa-riscv:checked ~ .shell .isa-float:hover .isa-mini-btn[data-card="riscv"],
+#isa-mips:checked  ~ .shell .isa-float:hover .isa-mini-btn[data-card="mips"],
+#isa-arm:checked   ~ .shell .isa-float:hover .isa-mini-btn[data-card="arm"] {
+  background: color-mix(in srgb, currentColor 20%, #000);
+  border-color: currentColor;
+  box-shadow: 0 0 12px color-mix(in srgb, currentColor 35%, transparent);
+}
+
+/* ---------- Pie de resultados y botón hacia CPUlator ---------- */
+.results-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-top: 14px;
+}
+
+.results-footer .results-note {
+  margin: 0;
+  flex: 1 1 320px;
+}
+
+.btn-sim-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 0 14px var(--accent-dim);
+  transition: filter .15s ease, transform .15s ease, background .15s ease;
+}
+
+.btn-sim-link:hover {
+  filter: brightness(1.18);
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--accent) 24%, #000);
+}
+
+.btn-sim-link[hidden],
+#run:not(:checked) ~ .shell .btn-sim-link {
+  display: none;
+}

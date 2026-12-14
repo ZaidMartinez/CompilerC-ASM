@@ -1,15 +1,23 @@
 /* -------------------------------------------------------------------
    Soporta:  int (y long/short/char/unsigned tratados como 32 bits),
+             arreglos 1D (int a[N], int a[] = {...}, a[i], a[i] = ...),
              + - * / %  & | ^ ~ << >>  ! && ||  < > <= >= == !=
              = += -= *= /= %= &= |= ^= <<= >>= ++ --
              if / else, while, do-while, for, break, continue, return
-   No soporta: librerías (#include / printf / scanf...), funciones extra,
-               arreglos ni punteros.
+   No soporta: librerías (#include / printf / scanf...), funciones extra
+               ni punteros.
    -------------------------------------------------------------------- */
 (function (root) {
   'use strict';
 
   const HALT_AT_END = true;
+
+  const LIB_FUNCS = [
+    'printf', 'scanf', 'puts', 'gets', 'putchar', 'getchar', 'fflush',
+    'malloc', 'calloc', 'realloc', 'free', 'exit',
+    'strlen', 'strcpy', 'strcmp', 'strcat', 'memcpy', 'memset',
+    'sqrt', 'pow', 'sin', 'cos', 'fopen', 'fclose', 'fprintf', 'fscanf', 'sprintf'
+  ];
 
   class CompileError extends Error {
     constructor(msg, line, errors) {
@@ -29,6 +37,54 @@
   }
 
   /* ------------------------------------------------------
+     0. DETECTOR RÁPIDO DE LIBRERÍAS (antes de compilar)
+     ------------------------------------------------------ */
+  function checkLibraries(src) {
+    const errors = [];
+    let i = 0, line = 1;
+    const n = src.length;
+    while (i < n) {
+      const c = src[i];
+      if (c === '\n') { line++; i++; continue; }
+      if (c === '/' && src[i + 1] === '/') { while (i < n && src[i] !== '\n') i++; continue; }
+      if (c === '/' && src[i + 1] === '*') {
+        i += 2;
+        while (i < n && !(src[i] === '*' && src[i + 1] === '/')) { if (src[i] === '\n') line++; i++; }
+        i += 2; continue;
+      }
+      if (c === '"' || c === "'") {
+        const q = c; i++;
+        while (i < n && src[i] !== q && src[i] !== '\n') { if (src[i] === '\\') i++; i++; }
+        i++; continue;
+      }
+      if (c === '#') {
+        let j = i;
+        while (j < n && src[j] !== '\n') j++;
+        const dir = src.slice(i, j).trim();
+        if (/^#\s*include\b/.test(dir)) {
+          pushError(errors, `Directiva ${dir} no permitida (requiere biblioteca externa).`, line);
+        } else {
+          pushError(errors, `Directiva de preprocesador ${dir} no permitida.`, line);
+        }
+        i = j; continue;
+      }
+      if (/[A-Za-z_]/.test(c)) {
+        let j = i;
+        while (/[A-Za-z0-9_]/.test(src[j] || '')) j++;
+        const word = src.slice(i, j);
+        let k = j;
+        while (k < n && (src[k] === ' ' || src[k] === '\t')) k++;
+        if (LIB_FUNCS.includes(word) && src[k] === '(') {
+          pushError(errors, `Función de biblioteca '${word}()' no permitida.`, line);
+        }
+        i = j; continue;
+      }
+      i++;
+    }
+    return errors;
+  }
+
+  /* ------------------------------------------------------
      1. LEXER (texto -> lista de tokens, recolectando errores)
      ------------------------------------------------------ */
   const OPS3 = ['<<=', '>>='];
@@ -44,7 +100,6 @@
       const c = src[i];
       if (c === '\n') { line++; i++; continue; }
       if (/\s/.test(c)) { i++; continue; }
-      // comentarios
       if (c === '/' && src[i + 1] === '/') { while (i < n && src[i] !== '\n') i++; continue; }
       if (c === '/' && src[i + 1] === '*') {
         i += 2;
@@ -52,27 +107,17 @@
         if (i >= n) pushError(errors, 'Comentario de bloque sin cerrar (falta */)', line);
         i += 2; continue;
       }
-      // directivas del preprocesador (#include, etc.)
       if (c === '#') {
         let j = i;
         while (j < n && src[j] !== '\n') j++;
         const directive = src.slice(i, j).trim();
-        if (/^#\s*include\b/.test(directive)) {
-          pushError(
-            errors,
-            `Biblioteca no soportada (${directive}): elimina cualquier #include y todo proceso que requiera bibliotecas externas.`,
-            line
-          );
-        } else {
-          pushError(
-            errors,
-            `Directiva de preprocesador no soportada (${directive}): elimina las directivas y procesos que requieran bibliotecas.`,
-            line
-          );
-        }
+        pushError(
+          errors,
+          `Biblioteca/directiva no soportada (${directive}): elimina cualquier proceso que requiera bibliotecas.`,
+          line
+        );
         i = j; continue;
       }
-      // numeros
       if (/[0-9]/.test(c)) {
         let j = i;
         if (c === '0' && /[xX]/.test(src[i + 1] || '')) {
@@ -85,7 +130,6 @@
         while (/[uUlL]/.test(src[j] || '')) j++;
         i = j; continue;
       }
-      // caracter 'a'
       if (c === "'") {
         let ch = src[i + 1], j = i + 2;
         if (ch === '\\') {
@@ -104,7 +148,6 @@
         toks.push({ t: 'num', v: ch.charCodeAt(0), line });
         i = j + 1; continue;
       }
-      // cadenas de texto "..."
       if (c === '"') {
         let j = i + 1;
         while (j < n && src[j] !== '"' && src[j] !== '\n') { if (src[j] === '\\') j++; j++; }
@@ -115,14 +158,12 @@
         toks.push({ t: 'str', v: src.slice(i, j + 1), line });
         i = j + 1; continue;
       }
-      // identificadores
       if (/[A-Za-z_]/.test(c)) {
         let j = i;
         while (/[A-Za-z0-9_]/.test(src[j] || '')) j++;
         toks.push({ t: 'id', v: src.slice(i, j), line });
         i = j; continue;
       }
-      // operadores
       const s3 = src.substr(i, 3), s2 = src.substr(i, 2);
       if (OPS3.includes(s3)) { toks.push({ t: 'op', v: s3, line }); i += 3; continue; }
       if (OPS2.includes(s2)) { toks.push({ t: 'op', v: s2, line }); i += 2; continue; }
@@ -135,12 +176,10 @@
   }
 
   /* ------------------------------------------------------
-     2. PARSER (tokens -> AST, recuperándose tras cada error)
+     2. PARSER (con soporte para arreglos 1D y recuperación)
      ------------------------------------------------------ */
   const TYPE_WORDS = ['int', 'long', 'short', 'char', 'unsigned', 'signed'];
   const ASSIGN_OPS = ['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='];
-  const LIB_FUNCS = ['printf', 'scanf', 'puts', 'gets', 'putchar', 'getchar', 'fflush',
-                     'malloc', 'free', 'exit', 'strlen', 'strcpy', 'strcmp', 'sqrt', 'pow'];
   const PREC = {
     '||': 1, '&&': 2, '|': 3, '^': 4, '&': 5,
     '==': 6, '!=': 6, '<': 7, '>': 7, '<=': 7, '>=': 7,
@@ -155,9 +194,11 @@
     switch (n.k) {
       case 'num': return String(n.v);
       case 'var': return n.name;
+      case 'index': return `${n.name}[${stringify(n.idx)}]`;
       case 'un': return n.op + w(n.e);
       case 'bin': return `${w(n.l)} ${n.op} ${w(n.r)}`;
       case 'assign': return n.text || `${n.name} ${n.op} ${stringify(n.rhs)}`;
+      case 'assign_idx': return n.text || `${n.name}[${stringify(n.idx)}] ${n.op} ${stringify(n.rhs)}`;
     }
     return '?';
   }
@@ -179,7 +220,6 @@
     };
     const skipType = () => { while (isType()) p++; };
 
-    // Sincronización para seguir analizando el resto de sentencias tras un error
     function syncStatement() {
       while (peek().t !== 'eof') {
         if (isOp(';')) { p++; return; }
@@ -189,15 +229,24 @@
     }
 
     function parseAssign() {
+      // Asignación a variable simple: x = ...
       if (peek().t === 'id' && peek(1).t === 'op' && ASSIGN_OPS.includes(peek(1).v)) {
         const id = tokens[p++]; const op = tokens[p++].v;
         const rhs = parseAssign();
         const base = op.slice(0, -1);
-        const e = op === '=' ? rhs : { k: 'bin', op: base, l: vr(id.name || id.v, id.line), r: rhs };
+        const e = op === '=' ? rhs : { k: 'bin', op: base, l: vr(id.v, id.line), r: rhs, line: id.line };
         return { k: 'assign', name: id.v, op, rhs, e, line: id.line };
       }
-      return parseBin(1);
+      // Posible asignación a elemento de arreglo: arr[idx] = ...
+      const left = parseBin(1);
+      if (left.k === 'index' && peek().t === 'op' && ASSIGN_OPS.includes(peek().v)) {
+        const op = tokens[p++].v;
+        const rhs = parseAssign();
+        return { k: 'assign_idx', name: left.name, idx: left.idx, op, rhs, line: left.line };
+      }
+      return left;
     }
+
     function parseBin(minPrec) {
       let left = parseUnary();
       while (peek().t === 'op' && PREC[peek().v] >= minPrec) {
@@ -207,11 +256,21 @@
       }
       return left;
     }
+
     function incdec(id, op, prefix) {
-      const e = { k: 'bin', op: op === '++' ? '+' : '-', l: vr(id.v, id.line), r: num(1) };
+      const e = { k: 'bin', op: op === '++' ? '+' : '-', l: vr(id.v, id.line), r: num(1), line: id.line };
       return { k: 'assign', name: id.v, op, rhs: num(1), e, line: id.line,
                text: prefix ? op + id.v : id.v + op };
     }
+
+    function incdecIdx(name, idx, op, prefix, line) {
+      const baseOp = op === '++' ? '+=' : '-=';
+      return {
+        k: 'assign_idx', name, idx, op: baseOp, rhs: num(1), line,
+        text: prefix ? `${op}${name}[${stringify(idx)}]` : `${name}[${stringify(idx)}]${op}`
+      };
+    }
+
     function parseUnary() {
       const t = peek();
       if (t.t === 'op') {
@@ -221,6 +280,10 @@
         }
         if (t.v === '++' || t.v === '--') {
           p++; const id = expectId();
+          if (isOp('[')) {
+            p++; const idx = parseAssign(); expectOp(']');
+            return incdecIdx(id.v, idx, t.v, true, id.line);
+          }
           return incdec(id, t.v, true);
         }
         if (t.v === '(') {
@@ -239,8 +302,14 @@
           }
           fail(`Las llamadas a funciones ('${t.v}') todavía no están soportadas`, t.line);
         }
-        if (isOp('[', 1)) fail('Los arreglos todavía no están soportados', t.line);
         p++;
+        if (isOp('[')) {
+          p++; const idx = parseAssign(); expectOp(']');
+          if (isOp('++') || isOp('--')) {
+            return incdecIdx(t.v, idx, tokens[p++].v, false, t.line);
+          }
+          return { k: 'index', name: t.v, idx, line: t.line };
+        }
         if (isOp('++') || isOp('--')) return incdec(t, tokens[p++].v, false);
         return vr(t.v, t.line);
       }
@@ -253,11 +322,47 @@
       do {
         if (isOp('*')) fail('Los punteros todavía no están soportados', peek().line);
         const id = expectId();
-        if (isOp('[')) fail('Los arreglos todavía no están soportados', id.line);
-        let init = null;
-        if (isOp('=')) { p++; init = parseAssign(); }
-        decls.push({ k: 'decl', name: id.v, init, line: id.line,
-                     text: init ? `${id.v} = ${stringify(init)}` : `int ${id.v}` });
+        if (isOp('[')) {
+          // Declaración de arreglo: int a[5]; | int a[5] = {1,2}; | int a[] = {1,2};
+          p++;
+          let sizeExpr = null;
+          if (!isOp(']')) sizeExpr = parseAssign();
+          expectOp(']');
+          let initList = null;
+          if (isOp('=')) {
+            p++;
+            expectOp('{');
+            initList = [];
+            if (!isOp('}')) {
+              do {
+                initList.push(parseAssign());
+                if (isOp(',')) { p++; if (isOp('}')) break; } else break;
+              } while (true);
+            }
+            expectOp('}');
+          }
+          let size = null;
+          if (sizeExpr) {
+            const f = fold(sizeExpr);
+            if (f.k !== 'num' || f.v <= 0) {
+              fail(`El tamaño del arreglo '${id.v}' debe ser una constante entera positiva`, id.line);
+            }
+            size = f.v;
+          } else if (initList && initList.length > 0) {
+            size = initList.length;
+          } else {
+            fail(`El arreglo '${id.v}' requiere un tamaño o una lista de inicialización`, id.line);
+          }
+          if (initList && initList.length > size) {
+            fail(`Demasiados valores iniciales para '${id.v}[${size}]'`, id.line);
+          }
+          decls.push({ k: 'arr_decl', name: id.v, size, initList, line: id.line });
+        } else {
+          let init = null;
+          if (isOp('=')) { p++; init = parseAssign(); }
+          decls.push({ k: 'decl', name: id.v, init, line: id.line,
+                       text: init ? `${id.v} = ${stringify(init)}` : `int ${id.v}` });
+        }
         if (isOp(',')) p++; else break;
       } while (true);
       return { k: 'seq', body: decls };
@@ -290,7 +395,6 @@
       if (isOp(';')) { p++; return { k: 'seq', body: [] }; }
       if (isType()) { const d = parseDeclaration(); expectOp(';'); return d; }
       if (t.t === 'id' && LIB_FUNCS.includes(t.v) && isOp('(', 1)) {
-        // Consumir toda la llamada para seguir revisando el resto del código
         p += 2; let depth = 1;
         while (depth > 0 && peek().t !== 'eof') {
           if (isOp('(')) depth++;
@@ -409,6 +513,7 @@
   function fold(n) {
     switch (n.k) {
       case 'num': case 'var': return n;
+      case 'index': return { ...n, idx: fold(n.idx) };
       case 'un': {
         const e = fold(n.e);
         if (e.k === 'num') {
@@ -429,12 +534,13 @@
         return { k: 'bin', op: n.op, l, r, line: n.line };
       }
       case 'assign': return { ...n, e: fold(n.e) };
+      case 'assign_idx': return { ...n, idx: fold(n.idx), rhs: fold(n.rhs) };
     }
     return n;
   }
 
   /* ------------------------------------------------------
-     4. BACKENDS
+     4. BACKENDS (con soporte de memoria para arreglos)
      ------------------------------------------------------ */
   const fits = (v, bits) => v >= -(2 ** (bits - 1)) && v <= 2 ** (bits - 1) - 1;
   const hex = (v) => '0x' + (v >>> 0).toString(16).toUpperCase();
@@ -455,7 +561,7 @@
     const RR = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '%': 'rem',
                  '&': 'and', '|': 'or', '^': 'xor', '<<': 'sll', '>>': 'sra' };
     return {
-      name: 'RISC-V RV32I(+M)', cc: '#', zero: 'x0', ret: 'a0',
+      name: 'RISC-V RV32I(+M)', cc: '#', zero: 'x0', ret: 'a0', sp: 'sp',
       vars: ['x5', 'x6', 'x7', 'x28', 'x29', 'x30', 'x31', 'x8', 'x9',
              'x18', 'x19', 'x20', 'x21', 'x22', 'x23', 'x24', 'x25', 'x26', 'x27'],
       temps: ['x11', 'x12', 'x13', 'x14', 'x15', 'x16', 'x17'],
@@ -486,6 +592,10 @@
         if (op === '>>' && v >= 0 && v <= 31) return E('srai', [rd, a, v]), true;
         return false;
       },
+      fitsMemOff: (off) => fits(off, 12),
+      load: (rd, base, off) => E('lw', [rd, `${off}(${base})`]),
+      store: (rs, base, off) => E('sw', [rs, `${off}(${base})`]),
+      shl2AddSp(rd, idxReg) { E('slli', [rd, idxReg, 2]); E('add', [rd, rd, 'sp']); },
       cmpValue: (op, d, a, b) => setCmp(E, 'x0', op, d, a, b),
       branchCmp(op, a, b, L) {
         switch (op) {
@@ -504,7 +614,7 @@
 
   function backendMips(E) {
     return {
-      name: 'MIPS32', cc: '#', zero: '$zero', ret: '$v0',
+      name: 'MIPS32', cc: '#', zero: '$zero', ret: '$v0', sp: '$sp',
       vars: ['$t0', '$t1', '$t2', '$t3', '$t4', '$t5', '$t6', '$t7', '$t8', '$t9',
              '$s0', '$s1', '$s2', '$s3', '$s4', '$s5', '$s6', '$s7'],
       temps: ['$a0', '$a1', '$a2', '$a3', '$v1'],
@@ -537,6 +647,10 @@
         if (op === '>>' && v >= 0 && v <= 31) return E('sra', [rd, a, v]), true;
         return false;
       },
+      fitsMemOff: (off) => fits(off, 16),
+      load: (rd, base, off) => E('lw', [rd, `${off}(${base})`]),
+      store: (rs, base, off) => E('sw', [rs, `${off}(${base})`]),
+      shl2AddSp(rd, idxReg) { E('sll', [rd, idxReg, 2]); E('add', [rd, rd, '$sp']); },
       cmpValue: (op, d, a, b) => setCmp(E, '$zero', op, d, a, b),
       branchCmp(op, a, b, L) {
         if (op === '==') return E('beq', [a, b, L]);
@@ -562,7 +676,7 @@
     };
     const CC = { '==': 'eq', '!=': 'ne', '<': 'lt', '>=': 'ge', '>': 'gt', '<=': 'le' };
     return {
-      name: 'ARMv7 A32', cc: '@', zero: null, ret: 'r0',
+      name: 'ARMv7 A32', cc: '@', zero: null, ret: 'r0', sp: 'sp',
       vars: ['r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10', 'r11'],
       temps: ['r1', 'r2', 'r3', 'r12'],
       abi: {},
@@ -594,6 +708,10 @@
         if (op === '>>' && v >= 1 && v <= 31) return E('asr', [rd, a, '#' + v]), true;
         return false;
       },
+      fitsMemOff: (off) => off >= 0 && off <= 4095,
+      load: (rd, base, off) => E('ldr', [rd, off === 0 ? `[${base}]` : `[${base}, #${off}]`]),
+      store: (rs, base, off) => E('str', [rs, off === 0 ? `[${base}]` : `[${base}, #${off}]`]),
+      shl2AddSp(rd, idxReg) { E('lsl', [rd, idxReg, '#2']); E('add', [rd, rd, 'sp']); },
       cmpValue(op, d, a, b) {
         E('cmp', [a, b]); E('mov', [d, '#0']); E('mov' + CC[op], [d, '#1']);
       },
@@ -606,7 +724,7 @@
   const BACKENDS = { riscv: backendRiscv, mips: backendMips, arm: backendArm };
 
   /* ------------------------------------------------------
-     5. GENERADOR DE CODIGO (recolectando errores semánticos)
+     5. GENERADOR DE CODIGO (escalares + arreglos en pila)
      ------------------------------------------------------ */
   const REL = ['<', '>', '<=', '>=', '==', '!='];
 
@@ -619,6 +737,8 @@
       this.note = null;
       this.sid = 0;
       this.scopes = [];
+      this.arrScopes = [];
+      this.stackOffset = 0;
       this.usedVars = new Set();
       this.tempStack = [];
       this.loops = [];
@@ -636,7 +756,8 @@
 
     allocVar(name, line) {
       const scope = this.scopes[this.scopes.length - 1];
-      if (scope.has(name)) fail(`La variable '${name}' ya fue declarada en este bloque`, line);
+      const ascope = this.arrScopes[this.arrScopes.length - 1];
+      if (scope.has(name) || ascope.has(name)) fail(`'${name}' ya fue declarado en este bloque`, line);
       const reg = this.be.vars.find((r) => !this.usedVars.has(r));
       if (!reg) fail(`Demasiadas variables: se acabaron los registros de ${this.be.name}`, line);
       this.usedVars.add(reg);
@@ -644,12 +765,40 @@
       this.decls.push({ name, reg });
       return reg;
     }
+
+    allocArray(name, size, line) {
+      const scope = this.scopes[this.scopes.length - 1];
+      const ascope = this.arrScopes[this.arrScopes.length - 1];
+      if (scope.has(name) || ascope.has(name)) fail(`'${name}' ya fue declarado en este bloque`, line);
+      const offset = this.stackOffset;
+      this.stackOffset += size * 4;
+      const info = { name, size, offset };
+      ascope.set(name, info);
+      this.decls.push({ name: `${name}[${size}]`, reg: `${this.be.sp}+${offset}` });
+      return info;
+    }
+
     lookup(name, line) {
-      for (let i = this.scopes.length - 1; i >= 0; i--) if (this.scopes[i].has(name)) return this.scopes[i].get(name);
+      for (let i = this.scopes.length - 1; i >= 0; i--) {
+        if (this.scopes[i].has(name)) return this.scopes[i].get(name);
+        if (this.arrScopes[i].has(name)) fail(`'${name}' es un arreglo: debes indicar un índice como ${name}[i]`, line);
+      }
       fail(`La variable '${name}' no ha sido declarada`, line);
     }
-    pushScope() { this.scopes.push(new Map()); }
-    popScope() { for (const r of this.scopes.pop().values()) this.usedVars.delete(r); }
+
+    lookupArray(name, line) {
+      for (let i = this.arrScopes.length - 1; i >= 0; i--) {
+        if (this.arrScopes[i].has(name)) return this.arrScopes[i].get(name);
+        if (this.scopes[i].has(name)) fail(`'${name}' no es un arreglo`, line);
+      }
+      fail(`El arreglo '${name}' no ha sido declarado`, line);
+    }
+
+    pushScope() { this.scopes.push(new Map()); this.arrScopes.push(new Map()); }
+    popScope() {
+      for (const r of this.scopes.pop().values()) this.usedVars.delete(r);
+      this.arrScopes.pop();
+    }
 
     allocTemp(line) {
       const reg = this.be.temps.find((r) => !this.tempStack.includes(r));
@@ -659,6 +808,39 @@
     }
     mark() { return this.tempStack.length; }
     release(m) { this.tempStack.length = m; }
+
+    // Resuelve (baseReg, immOffset) para arr[idx]
+    resolveArrSlot(arr, idxNode, line) {
+      const be = this.be;
+      const idx = fold(idxNode);
+      if (idx.k === 'num') {
+        if (idx.v < 0 || idx.v >= arr.size) {
+          fail(`Índice fuera de rango en '${arr.name}[${idx.v}]' (tamaño ${arr.size})`, line);
+        }
+        const byteOff = arr.offset + idx.v * 4;
+        if (be.fitsMemOff(byteOff)) return { base: be.sp, off: byteOff };
+        const t = this.allocTemp(line);
+        be.li(t, byteOff);
+        be.binop('+', t, t, be.sp, line);
+        return { base: t, off: 0 };
+      }
+      let idxReg;
+      let addrReg;
+      if (idx.k === 'var') {
+        idxReg = this.lookup(idx.name, idx.line);
+        addrReg = this.allocTemp(line);
+      } else {
+        addrReg = this.allocTemp(line);
+        this.genExpr(idx, addrReg);
+        idxReg = addrReg;
+      }
+      be.shl2AddSp(addrReg, idxReg);
+      if (be.fitsMemOff(arr.offset)) return { base: addrReg, off: arr.offset };
+      const tOff = this.allocTemp(line);
+      be.li(tOff, arr.offset);
+      be.binop('+', addrReg, addrReg, tOff, line);
+      return { base: addrReg, off: 0 };
+    }
 
     operand(n) {
       if (n.k === 'var') return this.lookup(n.name, n.line);
@@ -677,11 +859,42 @@
           if (r !== dest) be.mov(dest, r);
           return;
         }
+        case 'index': {
+          const arr = this.lookupArray(n.name, n.line);
+          const m = this.mark();
+          const slot = this.resolveArrSlot(arr, n.idx, n.line);
+          be.load(dest, slot.base, slot.off);
+          return this.release(m);
+        }
         case 'assign': {
           const r = this.lookup(n.name, n.line);
           this.genExpr(n.e, r);
           if (dest && dest !== r) be.mov(dest, r);
           return;
+        }
+        case 'assign_idx': {
+          const arr = this.lookupArray(n.name, n.line);
+          const m = this.mark();
+          if (n.op === '=') {
+            const valReg = this.operand(n.rhs);
+            const slot = this.resolveArrSlot(arr, n.idx, n.line);
+            be.store(valReg, slot.base, slot.off);
+            if (dest && dest !== valReg) be.mov(dest, valReg);
+          } else {
+            const baseOp = n.op.slice(0, -1);
+            const slot = this.resolveArrSlot(arr, n.idx, n.line);
+            const cur = this.allocTemp(n.line);
+            be.load(cur, slot.base, slot.off);
+            if (n.rhs.k === 'num' && be.binopImm(baseOp, cur, cur, n.rhs.v)) {
+              /* emitido con inmediato */
+            } else {
+              const rhsReg = this.operand(n.rhs);
+              be.binop(baseOp, cur, cur, rhsReg, n.line);
+            }
+            be.store(cur, slot.base, slot.off);
+            if (dest && dest !== cur) be.mov(dest, cur);
+          }
+          return this.release(m);
         }
         case 'un': {
           const m = this.mark();
@@ -765,10 +978,26 @@
           else this.lines.push({ t: 'comment', text: `${s.text} → ${reg}` });
           break;
         }
+        case 'arr_decl': {
+          const arr = this.allocArray(s.name, s.size, s.line);
+          this.lines.push({ t: 'comment', text: `int ${s.name}[${s.size}] → ${be.sp}+${arr.offset}` });
+          if (s.initList) {
+            for (let i = 0; i < s.size; i++) {
+              const expr = i < s.initList.length ? fold(s.initList[i]) : num(0);
+              const m = this.mark();
+              this.note = `${s.name}[${i}] = ${stringify(expr)}`;
+              const valReg = this.operand(expr);
+              const slot = this.resolveArrSlot(arr, num(i), s.line);
+              be.store(valReg, slot.base, slot.off);
+              this.release(m);
+            }
+          }
+          break;
+        }
         case 'expr': {
           this.note = stringify(s.e);
           const e = fold(s.e);
-          if (e.k === 'assign') this.genExpr(e, null);
+          if (e.k === 'assign' || e.k === 'assign_idx') this.genExpr(e, null);
           break;
         }
         case 'if': {
@@ -867,6 +1096,21 @@
     arm: /^(r\d+|sp|lr|pc)$/
   };
 
+  function highlightArg(a, isa) {
+    if (REG_RE[isa].test(a)) return `<span class="r">${esc(a)}</span>`;
+    if (/^[#=]?-?(0x[0-9A-Fa-f]+|\d+)$/.test(a)) return `<span class="n">${esc(a)}</span>`;
+    // Operandos de memoria: 4(sp), 0($sp), [sp, #4], [r1]
+    const memParen = a.match(/^(-?\d+)\(([^)]+)\)$/);
+    if (memParen) return `<span class="n">${esc(memParen[1])}</span>(<span class="r">${esc(memParen[2])}</span>)`;
+    const memBrack = a.match(/^\[([^,\]]+)(?:,\s*(#-?\d+))?\]$/);
+    if (memBrack) {
+      return memBrack[2]
+        ? `[<span class="r">${esc(memBrack[1])}</span>, <span class="n">${esc(memBrack[2])}</span>]`
+        : `[<span class="r">${esc(memBrack[1])}</span>]`;
+    }
+    return `<span class="l">${esc(a)}</span>`;
+  }
+
   function render(lines, isa, cc) {
     const COL = 30;
     const text = [], html = [];
@@ -876,11 +1120,8 @@
       if (ln.t === 'blank') { text.push(''); html.push(''); continue; }
       const args = ln.args.map(String);
       let plain = '    ' + ln.op.padEnd(5) + ' ' + args.join(', ');
-      let h = '    <span class="k">' + esc(ln.op.padEnd(5)) + '</span> ' + args.map((a) => {
-        if (REG_RE[isa].test(a)) return `<span class="r">${esc(a)}</span>`;
-        if (/^[#=]?-?(0x[0-9A-Fa-f]+|\d+)$/.test(a)) return `<span class="n">${esc(a)}</span>`;
-        return `<span class="l">${esc(a)}</span>`;
-      }).join(', ');
+      let h = '    <span class="k">' + esc(ln.op.padEnd(5)) + '</span> ' +
+        args.map((a) => highlightArg(a, isa)).join(', ');
       if (ln.comment) {
         const pad = ' '.repeat(Math.max(2, COL - plain.length));
         plain += pad + cc + ' ' + ln.comment;
@@ -910,7 +1151,7 @@
     const cc = cg.be.cc;
     const header = [{ t: 'comment', text: `C2HDL · ${cg.be.name}` }];
     if (cg.decls.length) {
-      header.push({ t: 'comment', text: 'variable → registro' });
+      header.push({ t: 'comment', text: 'variable → registro / pila' });
       cg.decls.forEach((d) => {
         const abi = cg.be.abi[d.reg];
         header.push({ t: 'comment', text: `  ${d.name} → ${d.reg}${abi ? ' (' + abi + ')' : ''}` });
@@ -925,7 +1166,7 @@
     };
   }
 
-  const API = { compile, tokenize, parse, CompileError, ISAS: Object.keys(BACKENDS) };
+  const API = { compile, tokenize, parse, checkLibraries, CompileError, ISAS: Object.keys(BACKENDS) };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   root.C2ASM = API;
 })(typeof window !== 'undefined' ? window : globalThis);
