@@ -329,34 +329,15 @@
           </div>
         </div>
 
-        <!-- Pestaña SIMULACIÓN -->
+        <!-- Pestaña SIMULACIÓN (la rellena simulacion.js a partir de la tabla BINARIO) -->
         <div class="tab-pane" data-pane="sim">
           <div class="pane-header">
-            <span class="pane-file">cpu_sim · ciclos 0..3</span>
+            <span class="pane-file">cpu_sim · ejecución del binario ciclo a ciclo</span>
             <span class="pane-status">OK ✔</span>
           </div>
-          <div class="wave">
-            <div class="wave-row"><span class="sig">CLK</span><div class="clk"></div></div>
-            <div class="wave-row"><span class="sig">PC</span><div class="chips"><b>0x00</b><b>0x04</b><b>0x08</b><b>0x0C</b></div></div>
-            <div class="wave-row" data-isa="riscv"><span class="sig">INST</span><div class="chips"><b>00500293</b><b>00300313</b><b>006283B3</b><b>00038513</b></div></div>
-            <div class="wave-row" data-isa="mips"><span class="sig">INST</span><div class="chips"><b>20080005</b><b>20090003</b><b>01095020</b><b>01401020</b></div></div>
-            <div class="wave-row" data-isa="arm"><span class="sig">INST</span><div class="chips"><b>E3A04005</b><b>E3A05003</b><b>E0846005</b><b>E1A00006</b></div></div>
-          </div>
-          <div class="regs">
-            <div data-isa="riscv" class="regs-grid">
-              <div><span>x5</span><b>5</b></div><div><span>x6</span><b>3</b></div>
-              <div><span>x7</span><b>8</b></div><div class="hl"><span>a0</span><b>8</b></div>
-            </div>
-            <div data-isa="mips" class="regs-grid">
-              <div><span>$t0</span><b>5</b></div><div><span>$t1</span><b>3</b></div>
-              <div><span>$t2</span><b>8</b></div><div class="hl"><span>$v0</span><b>8</b></div>
-            </div>
-            <div data-isa="arm" class="regs-grid">
-              <div><span>r4</span><b>5</b></div><div><span>r5</span><b>3</b></div>
-              <div><span>r6</span><b>8</b></div><div class="hl"><span>r0</span><b>8</b></div>
-            </div>
-          </div>
-          <p class="verdict">✔ resultado esperado: <b>return 8</b> // ejemplo ilustrativo de pestañas y simulación</p>
+          <div class="sim-dyn" data-isa="riscv"></div>
+          <div class="sim-dyn" data-isa="mips"></div>
+          <div class="sim-dyn" data-isa="arm"></div>
         </div>
       </div>
 
@@ -376,5 +357,6 @@
   <script src="app.js"></script>
   <script src="pipeline.js"></script>
   <script src="binario/asm-to-bin.js"></script>
+  <script src="binario/simulacion.js"></script>
 </body>
 </html>
