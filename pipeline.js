@@ -93,14 +93,15 @@
   }
 
   // Resaltado de sintaxis VHDL (mismas clases que el resto: k, n, c)
-  const VHDL_TOKEN = /(x"[0-9A-Fa-f]+")|\b(library|use|all|entity|is|port|in|out|downto|end|architecture|of|type|array|to|constant|begin|others|signal|process)\b|\b(\d+)\b/gi;
+  const VHDL_TOKEN = /(x"[0-9A-Fa-f]+")|("[^"]*")|\b(library|use|all|entity|is|port|in|out|downto|end|architecture|of|type|array|to|constant|begin|others|signal|process|function|return|if|then|elsif|else|for|loop|not|null|assert|report|severity|failure|false|true|boolean)\b|\b(\d+)\b/gi;
   function highlightVhdl(text) {
     return text.split("\n").map((line) => {
       const i = line.indexOf("--");
       const code = i >= 0 ? line.slice(0, i) : line;
       const comment = i >= 0 ? line.slice(i) : "";
-      const html = escHtml(code).replace(VHDL_TOKEN, (m, hex, kw, num) => {
+      const html = escHtml(code).replace(VHDL_TOKEN, (m, hex, str, kw, num) => {
         if (hex) return `<span class="n">${hex}</span>`;
+        if (str) return `<span class="l">${str}</span>`;
         if (kw) return `<span class="k">${kw}</span>`;
         return `<span class="n">${num}</span>`;
       });
@@ -118,38 +119,71 @@
     if (pre) pre.innerHTML = `<span class="c">${escHtml("-- " + message)}</span>`;
   }
 
-  // ---------- Etapa 3: binario -> VHDL (ROM de instrucciones) ----------
-  // Una palabra de 32 bits por posición; `addr` es el índice de palabra (PC / 4).
-  function generateVhdl(rows, isa) {
-    const words = rows.map((r) => r.hex);
-    let depth = 256;
-    while (depth <= words.length) depth *= 2; // siempre queda al menos una posición para "others"
-    const addrBits = Math.log2(depth);
+  // ---------- Etapa 3: binario -> VHDL (plantilla MemoriaFibonacci) ----------
+  // Misma entidad, puertos, funcion "binario" y proceso que la ROM del CPU.
+  // SOLO cambian las palabras de 32 bits (hex) de cada programa.
+  const VHDL_ENTITY = "MemoriaFibonacci";   // cambia aqui si tu CPU instancia otro nombre
+  const VHDL_DEPTH = 256;
+  // Palabra de relleno (NOP) de cada ISA
+  const NOP_WORD = { riscv: "00000013", mips: "00000000", arm: "E320F000" };
 
+  function generateVhdl(rows, isa) {
+    if (rows.length > VHDL_DEPTH) {
+      throw new Error(`el programa tiene ${rows.length} palabras y la ROM solo admite ${VHDL_DEPTH}`);
+    }
+    const E = VHDL_ENTITY;
     const entries = rows.map((r, i) => {
       const label = String(r.inst).replace(/\s+/g, " ").trim();
-      return `    ${i} => x"${r.hex}",  -- ${r.addr}: ${label}`;
+      return `        ${String(i).padStart(2)} => x"${String(r.hex).toUpperCase()}", -- ${r.addr}: ${label}`;
     });
-
     return [
-      `-- C2HDL · ${ISA_NAMES[isa]} · ${words.length} palabra(s) de 32 bits`,
-      "library IEEE;",
-      "use IEEE.STD_LOGIC_1164.ALL;",
-      "use IEEE.NUMERIC_STD.ALL;",
+      "library ieee;",
+      "use ieee.std_logic_1164.all;",
+      "use ieee.numeric_std.all;",
       "",
-      "entity inst_mem is",
-      `  port ( addr : in  std_logic_vector(${addrBits - 1} downto 0);`,
-      "         inst : out std_logic_vector(31 downto 0) );",
-      "end inst_mem;",
+      `-- Programa generado por C2HDL (${ISA_NAMES[isa]}): ${rows.length} palabra(s) de 32 bits.`,
+      "-- ROM combinacional de 256 palabras, direccionada por byte, sin archivos.",
+      `entity ${E} is`,
+      "    port (",
+      "        a           : in  std_logic_vector(31 downto 0);",
+      "        instruccion : out std_logic_vector(31 downto 0)",
+      "    );",
+      `end entity ${E};`,
       "",
-      "architecture rtl of inst_mem is",
-      `  type rom_t is array (0 to ${depth - 1}) of std_logic_vector(31 downto 0);`,
-      "  constant ROM : rom_t := (",
+      `architecture ROM of ${E} is`,
+      "    type memoria_t is array (0 to 255) of std_logic_vector(31 downto 0);",
+      "    constant contenido : memoria_t := (",
       ...entries,
-      "    others => (others => '0') );",
+      `        others => x"${NOP_WORD[isa]}"`,
+      "    );",
+      "",
+      "    function binario(valor : std_logic_vector) return boolean is",
+      "    begin",
+      "        for i in valor'range loop",
+      "            if valor(i) /= '0' and valor(i) /= '1' then",
+      "                return false;",
+      "            end if;",
+      "        end loop;",
+      "        return true;",
+      "    end function;",
       "begin",
-      "  inst <= ROM(to_integer(unsigned(addr)));",
-      "end rtl;",
+      "    process(a)",
+      "    begin",
+      "        instruccion <= (others => 'X');",
+      "        if not binario(a) then",
+      "            null;",
+      "        elsif a(1 downto 0) /= \"00\" then",
+      `            assert false report "${E}: direccion no alineada"`,
+      "                severity failure;",
+      "        elsif unsigned(a) > to_unsigned(1020, 32) then",
+      `            assert false report "${E}: direccion fuera de rango"`,
+      "                severity failure;",
+      "        else",
+      "            instruccion <= contenido(to_integer(unsigned(a(9 downto 2))));",
+      "        end if;",
+      "    end process;",
+      `end architecture ROM;`,
+      ""
     ].join("\n");
   }
 
@@ -195,15 +229,10 @@
         setPaneStatus("vhdl", true);
       }
     } catch (err) {
-      const count = err && Array.isArray(err.errors) ? err.errors.length : 1;
-      const where = err && err.line && count === 1 ? `línea ${err.line}: ` : "";
-      const detail = count > 1 ? `${count} errores en C (ver pestaña ASM)` : `${where}${err.message || err}`;
-      const msg = `No hay salida: falló la compilación de C (${detail})`;
-      renderBinaryMessage(isa, msg);
-      renderVhdlMessage(isa, msg);
-      setPaneStatus("bin", false);
+      const msg = err.message || String(err);
+      renderVhdlMessage(isa, `Error al generar VHDL: ${msg}`);
       setPaneStatus("vhdl", false);
-      return { error: { stage: "c", message: err.message || String(err) } };
+      return { error: { stage: "vhdl", message: msg } };
     }
 
     return { error: null };
