@@ -11,7 +11,8 @@
 (() => {
   "use strict";
 
-  const MAX_STEPS = 5000;        // protección contra bucles infinitos
+  const MAX_STEPS = 100000;      // protección contra bucles infinitos
+  const WINDOW = 150;            // filas de la traza que se dibujan a cada lado del ciclo actual
   const STACK_TOP = 0x00100000;  // valor inicial de sp
   const ISA_NAMES = { riscv: "RISC-V", mips: "MIPS", arm: "ARM" };
 
@@ -36,8 +37,12 @@
     const m = { isa, end, pc: 0, regs: new Int32Array(32), mem: new Map(),
                 flags: { N: 0, Z: 0, C: 0, V: 0 }, hi: 0, lo: 0 };
     words.forEach((w, i) => { for (let b = 0; b < 4; b++) m.mem.set(i * 4 + b, (w >>> (8 * b)) & 255); }); // ldr =const lee el pool
-    m.regs[isa === "riscv" ? 2 : isa === "mips" ? 29 : 13] = STACK_TOP; // sp
-    m.regs[isa === "riscv" ? 1 : isa === "mips" ? 31 : 14] = end;       // ra/lr: volver = fin
+    if (isa === "riscv" && STRICT_RISCV) {
+      m.regs[28] = 0xDEADBEEF | 0; m.regs[29] = 0xCAFEBABE | 0;           // reservados en la CPU
+    } else {
+      m.regs[isa === "riscv" ? 2 : isa === "mips" ? 29 : 13] = STACK_TOP; // sp
+      m.regs[isa === "riscv" ? 1 : isa === "mips" ? 31 : 14] = end;       // ra/lr: volver = fin
+    }
     return m;
   }
 
@@ -54,7 +59,10 @@
     for (let i = 0; i < size; i++) m.mem.set(addr + i, (val >>> (8 * i)) & 255);
     log.push({ addr, size, value: size === 4 ? val : val & ((1 << (size * 8)) - 1) });
   }
-  const unsupported = (w) => { throw new Error(`instrucción no soportada por el simulador (${hex32(w)})`); };
+  const unsupported = (w) => { throw new Error(`instrucción no soportada (${hex32(w)})`); };
+  // RISC-V: la CPU del proyecto solo implementa 33 instrucciones de RV32I (sin jal/jalr/lui/auipc/ecall ni M)
+  const STRICT_RISCV = true;
+  const noCpu = (w, name) => { throw new Error(`${name} no la implementa tu CPU (${hex32(w)})`); };
 
   /* ===================== RISC-V RV32I(+M) ===================== */
   function execRV(m, w, log, pc) {
@@ -69,6 +77,12 @@
     const set = (v) => { if (rd) r[rd] = v | 0; };
     const a = r[rs1], b = r[rs2];
     m.pc = pc + 4;
+    if (STRICT_RISCV) {
+      if (op === 0x6f) noCpu(w, "jal"); if (op === 0x67) noCpu(w, "jalr");
+      if (op === 0x37) noCpu(w, "lui"); if (op === 0x17) noCpu(w, "auipc");
+      if (op === 0x73) noCpu(w, "ecall/ebreak");
+      if (op === 0x33 && f7 === 1) noCpu(w, "la extensión M (mul/div/rem)");
+    }
 
     const alu = (x, y, isImm) => {
       if (!isImm && f7 === 1) { // extensión M
@@ -393,6 +407,7 @@
 
   /* ===================== Interfaz ===================== */
   const sims = {}; // isa -> { t, idx, timer }
+  const okMap = {}; // isa -> true/false (resultado de la última simulación)
 
   function injectStyles() {
     if (document.getElementById("sim-styles")) return;
@@ -476,11 +491,14 @@
 
     const retIdx = RET_REG[isa];
     const rows = [];
-    for (let k = 1; k <= N; k++) {
+    const from = Math.max(1, idx - WINDOW), to = Math.min(N, idx + WINDOW);
+    if (from > 1) rows.push(`<tr style="cursor:default"><td colspan="5" class="sim-warn">… ${from - 1} ciclo(s) anteriores (usa la barra o ◀ para verlos)</td></tr>`);
+    for (let k = from; k <= to; k++) {
       const x = t.states[k];
       rows.push(`<tr data-a="goto" data-i="${k}" class="${k === idx ? "cur" : k > idx ? "fut" : ""}">
         <td>${k}</td><td>${hex2(x.pc)}</td><td>${x.hex}</td><td>${esc(x.text)}</td><td>${esc(effectText(t, k))}</td></tr>`);
     }
+    if (to < N) rows.push(`<tr style="cursor:default"><td colspan="5" class="sim-warn">… ${N - to} ciclo(s) siguientes</td></tr>`);
     if (t.stop.kind !== "end") {
       const msg = t.stop.kind === "limit" ? `se alcanzó el límite de ${MAX_STEPS} ciclos (¿bucle infinito?)`
         : t.stop.kind === "oob" ? `PC fuera de la memoria de instrucciones (${hex32(t.stop.pc)})`
@@ -505,7 +523,9 @@
       : `<p class="sim-msg" style="margin:10px">Sin escrituras en memoria todavía.</p>`;
 
     const now = idx === 0
-      ? `Estado inicial · sp=${hex32(STACK_TOP)} · ${t.isa === "arm" ? "lr" : "ra"}=${hex2(N * 4)} (dirección de fin)`
+      ? (isa === "riscv" && STRICT_RISCV
+          ? `Estado inicial · registros en 0 · x28=0xDEADBEEF · x29=0xCAFEBABE (reservados en tu CPU)`
+          : `Estado inicial · sp=${hex32(STACK_TOP)} · ${t.isa === "arm" ? "lr" : "ra"}=${hex2(N * 4)} (dirección de fin)`)
       : `Ciclo <b>${idx}</b> · PC=<b>${hex2(s.pc)}</b> · INST=<span class="w">${s.hex}</span> · <b>${esc(s.text)}</b> · siguiente PC=${hex2(s.next)}`;
 
     const finalV = t.states[N].regs[retIdx];
@@ -588,12 +608,14 @@
   function simulate(rows, isa) {
     if (sims[isa]) stopTimer(sims[isa]);
     const t = trace(isa, rows);
+    okMap[isa] = t.stop.kind === "end";
     sims[isa] = { t, idx: t.steps, timer: null }; // se muestra el estado final; "INICIO" permite repetirlo
     if (typeof document !== "undefined") { injectStyles(); bindEvents(isa); render(isa); }
     return { error: t.stop.kind === "end" ? null : t.stop, trace: t };
   }
 
   function message(isa, text) {
+    okMap[isa] = false;
     if (sims[isa]) { stopTimer(sims[isa]); delete sims[isa]; }
     const root = document.querySelector(`.tab-pane[data-pane="sim"] .sim-dyn[data-isa="${isa}"]`);
     if (root) { injectStyles(); root.innerHTML = `<p class="sim-msg">${esc(text)}</p>`; }
@@ -604,7 +626,6 @@
      regenera (compilar, escribir, cargar archivo o ejemplo) se vuelve a simular.
      Así no depende de la versión de pipeline.js / app.js. */
   const ISAS = ["riscv", "mips", "arm"];
-  const okMap = {};
 
   function binBody(isa) {
     return document.querySelector(`.tab-pane[data-pane="bin"] .table-wrap[data-isa="${isa}"] tbody`);
@@ -624,27 +645,30 @@
     const err = tb.querySelector(".bin-error");
     if (err || !trs.length) {
       message(isa, "No hay simulación: " + (err ? err.textContent.trim() : "sin binario"));
-      okMap[isa] = false;
       return;
     }
     const rows = trs.map((tr) => {
       const c = tr.children;
       return { addr: c[0].textContent.trim(), bin: c[1].textContent.trim(), hex: c[2].textContent.trim(), inst: c[3].textContent.trim() };
     });
-    try { okMap[isa] = !simulate(rows, isa).error; }
-    catch (e) { message(isa, "Error en la simulación: " + (e.message || e)); okMap[isa] = false; }
+    try { simulate(rows, isa); }
+    catch (e) { message(isa, "Error en la simulación: " + (e.message || e)); }
   }
 
   function syncAll() { ISAS.forEach(syncIsa); updateStatus(); }
 
   function init() {
     injectStyles();
+    document.querySelectorAll('input[name="isa"]').forEach((r) => r.addEventListener("change", updateStatus));
+
+    // Modo 1 (integrado): si pipeline.js tiene la etapa "simulate", el pipeline nos llama.
+    try { window.C2HDL.register("simulate", simulate); return; } catch (e) { /* no existe el hueco */ }
+
+    // Modo 2 (autónomo): observar la tabla BINARIO y simular cuando se regenera.
     ISAS.forEach((isa) => {
       const tb = binBody(isa);
       if (tb) new MutationObserver(() => { syncIsa(isa); updateStatus(); }).observe(tb, { childList: true });
     });
-    document.querySelectorAll('input[name="isa"]').forEach((r) => r.addEventListener("change", updateStatus));
-    // Si la página ya estaba compilada al cargar este script
     if (document.getElementById("run") && document.getElementById("run").checked) syncAll();
   }
   if (typeof document !== "undefined") {

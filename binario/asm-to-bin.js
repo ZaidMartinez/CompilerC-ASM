@@ -1,7 +1,7 @@
 (() => {
   /* -------------------------------------------------------------------
      Ensamblador de dos pasadas  ASM -> código máquina (32 bits)
-     ISAs: RISC-V (RV32I + M), MIPS32, ARMv7 A32
+     ISAs: RISC-V (subconjunto de la CPU del proyecto), MIPS32, ARMv7 A32
      Entrada:  texto ASM + ISA ("riscv" | "mips" | "arm")
      Salida:   [{ addr, bin, hex, inst }]
      ------------------------------------------------------------------- */
@@ -76,7 +76,7 @@
   }
 
   // =====================================================================
-  //  RISC-V  (RV32I + M)
+  //  RISC-V  (subconjunto de 33 instrucciones de la CPU: sin jal/jalr/lui/auipc ni M)
   // =====================================================================
   const RV_ABI = {
     zero: 0, ra: 1, sp: 2, gp: 3, tp: 4,
@@ -109,44 +109,78 @@
   // pseudo-ramas con operandos intercambiados
   const RV_BRANCH_SWAP = { bgt: "blt", ble: "bge", bgtu: "bltu", bleu: "bgeu" };
 
+  // ---- Lo que la CPU del proyecto NO implementa ----
+  const RV_NO = {
+    jal: "no hay jal: usa beq x0, x0, etiqueta (o la pseudo j etiqueta)",
+    jalr: "no hay saltos indirectos", jr: "no hay saltos indirectos (jalr)", ret: "no hay saltos indirectos (jalr)",
+    lui: "no hay lui: arma la constante con addi + slli + ori", auipc: "no hay auipc",
+    mul: "no hay extensión M", mulh: "no hay extensión M", mulhsu: "no hay extensión M", mulhu: "no hay extensión M",
+    div: "no hay extensión M", divu: "no hay extensión M", rem: "no hay extensión M", remu: "no hay extensión M",
+    ecall: "no soportada", ebreak: "no soportada", fence: "no soportada"
+  };
+  // x28 (DEADBEEF) y x29 (CAFEBABE) están reservados: se pueden leer pero no escribir
+  function rvRd(name) {
+    const r = rvReg(name);
+    if (r === 28 || r === 29) throw new Error(`x${r} está reservado en la CPU (no se puede usar como destino)`);
+    return r;
+  }
+  // li sin lui: trozos de 10/11/11 bits con addi + slli + ori (o ~v y xori -1 si es más corto)
+  function rvLiSteps(v) {
+    if (fitsSigned(v, 12)) return [["addi", v]];
+    const build = (val) => {
+      const u = val >>> 0, c = [u >>> 22, (u >>> 11) & 2047, u & 2047];
+      let i = c.findIndex((x) => x !== 0);
+      const st = [["addi", c[i]]];
+      let pend = 0;
+      for (i++; i < 3; i++) {
+        pend += 11;
+        if (c[i] !== 0) { st.push(["slli", pend], ["ori", c[i]]); pend = 0; }
+      }
+      if (pend) st.push(["slli", pend]);
+      return st;
+    };
+    const direct = build(v), inv = build(~v);
+    return inv.length + 1 < direct.length ? [...inv, ["xori", -1]] : direct;
+  }
+
   const rvR = (f7, rs2, rs1, f3, rd, op) => ((f7 << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | op) >>> 0;
   const rvI = (imm12, rs1, f3, rd, op) => ((imm12 << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | op) >>> 0;
 
   function rvSizeOf(op, args) {
     if (op === "li") {
       if (args.length !== 2) return 1;
-      const v = toInt32(parseNumber(args[1]));
-      if (fitsSigned(v, 12)) return 1;
-      return ((v << 20) >> 20) === 0 ? 1 : 2; // solo lui si los 12 bits bajos son 0
+      return rvLiSteps(toInt32(parseNumber(args[1]))).length;
     }
     return 1;
   }
 
   // Devuelve un arreglo de palabras (las pseudo-instrucciones pueden dar 2)
   function encodeRiscv(op, args, pc, symTable) {
+    if (op in RV_NO) throw new Error(`"${op}" no está soportada por la CPU: ${RV_NO[op]}`);
+    if (op === "j") { need(args, 1, op); return encodeRiscv("beq", ["x0", "x0", args[0]], pc, symTable); }
     if (op in RV_R) {
       need(args, 3, op);
       const [f7, f3] = RV_R[op];
-      return [rvR(f7, rvReg(args[2]), rvReg(args[1]), f3, rvReg(args[0]), 0b0110011)];
+      return [rvR(f7, rvReg(args[2]), rvReg(args[1]), f3, rvRd(args[0]), 0b0110011)];
     }
 
     if (op in RV_I) {
       need(args, 3, op);
       const imm = signedBits(parseNumber(args[2]), 12);
-      return [rvI(imm, rvReg(args[1]), RV_I[op], rvReg(args[0]), 0b0010011)];
+      return [rvI(imm, rvReg(args[1]), RV_I[op], rvRd(args[0]), 0b0010011)];
     }
 
     if (op in RV_SHIFT) {
       need(args, 3, op);
       const [f7, f3] = RV_SHIFT[op];
       const shamt = unsignedBits(parseNumber(args[2]), 5);
-      return [rvR(f7, shamt, rvReg(args[1]), f3, rvReg(args[0]), 0b0010011)];
+      return [rvR(f7, shamt, rvReg(args[1]), f3, rvRd(args[0]), 0b0010011)];
     }
 
     if (op in RV_LOAD) {
       need(args, 2, op);
       const { imm, reg } = parseMem(args[1]);
-      return [rvI(signedBits(imm, 12), rvReg(reg), RV_LOAD[op], rvReg(args[0]), 0b0000011)];
+      return [rvI(signedBits(imm, 12), rvReg(reg), RV_LOAD[op], rvRd(args[0]), 0b0000011)];
     }
 
     if (op in RV_STORE) {
@@ -156,14 +190,6 @@
       const word = (((i12 >> 5) & 0x7f) << 25) | (rvReg(args[0]) << 20) | (rvReg(reg) << 15) |
         (RV_STORE[op] << 12) | ((i12 & 0x1f) << 7) | 0b0100011;
       return [word >>> 0];
-    }
-
-    // Tipo U
-    if (op === "lui" || op === "auipc") {
-      need(args, 2, op);
-      const imm20 = unsignedBits(parseNumber(args[1]), 20);
-      const opc = op === "lui" ? 0b0110111 : 0b0010111;
-      return [((imm20 << 12) | (rvReg(args[0]) << 7) | opc) >>> 0];
     }
 
     // Tipo B (incluye pseudo bgt/ble/bgtu/bleu)
@@ -189,55 +215,22 @@
       return [word >>> 0];
     }
 
-    // Tipo J: jal rd, label | jal label (rd=ra) | j label (rd=x0)
-    if (op === "jal" || op === "j") {
-      let rd;
-      let target;
-      if (op === "j") { need(args, 1, op); rd = 0; target = args[0]; }
-      else if (args.length === 1) { rd = 1; target = args[0]; }
-      else { need(args, 2, op); rd = rvReg(args[0]); target = args[1]; }
-      const offset = resolveTarget(target, symTable) - pc;
-      if (offset % 2 !== 0) throw new Error(`Offset de salto RISC-V no alineado: ${offset}`);
-      const imm21 = signedBits(offset, 21);
-      const word =
-        (((imm21 >> 20) & 1) << 31) |
-        (((imm21 >> 1) & 0x3ff) << 21) |
-        (((imm21 >> 11) & 1) << 20) |
-        (((imm21 >> 12) & 0xff) << 12) |
-        (rd << 7) | 0b1101111;
-      return [word >>> 0];
-    }
-
-    if (op === "jalr") {
-      let rd;
-      let rs1;
-      let imm = 0;
-      if (args.length === 1) { rd = 1; rs1 = rvReg(args[0]); }
-      else if (args.length === 2 && args[1].includes("(")) {
-        const m = parseMem(args[1]); rd = rvReg(args[0]); rs1 = rvReg(m.reg); imm = m.imm;
-      } else { need(args, 3, op); rd = rvReg(args[0]); rs1 = rvReg(args[1]); imm = parseNumber(args[2]); }
-      return [rvI(signedBits(imm, 12), rs1, 0, rd, 0b1100111)];
-    }
-
     // ---- Pseudo-instrucciones ----
     if (op === "nop") return [rvI(0, 0, 0, 0, 0b0010011)];
-    if (op === "mv") { need(args, 2, op); return [rvI(0, rvReg(args[1]), 0, rvReg(args[0]), 0b0010011)]; }
-    if (op === "not") { need(args, 2, op); return [rvI(0xfff, rvReg(args[1]), 4, rvReg(args[0]), 0b0010011)]; }
-    if (op === "neg") { need(args, 2, op); return [rvR(0x20, rvReg(args[1]), 0, 0, rvReg(args[0]), 0b0110011)]; }
-    if (op === "seqz") { need(args, 2, op); return [rvI(1, rvReg(args[1]), 3, rvReg(args[0]), 0b0010011)]; }
-    if (op === "snez") { need(args, 2, op); return [rvR(0, rvReg(args[1]), 0, 3, rvReg(args[0]), 0b0110011)]; }
-    if (op === "ret") { need(args, 0, op); return [rvI(0, 1, 0, 0, 0b1100111)]; }
-    if (op === "jr") { need(args, 1, op); return [rvI(0, rvReg(args[0]), 0, 0, 0b1100111)]; }
+    if (op === "mv") { need(args, 2, op); return [rvI(0, rvReg(args[1]), 0, rvRd(args[0]), 0b0010011)]; }
+    if (op === "not") { need(args, 2, op); return [rvI(0xfff, rvReg(args[1]), 4, rvRd(args[0]), 0b0010011)]; }
+    if (op === "neg") { need(args, 2, op); return [rvR(0x20, rvReg(args[1]), 0, 0, rvRd(args[0]), 0b0110011)]; }
+    if (op === "seqz") { need(args, 2, op); return [rvI(1, rvReg(args[1]), 3, rvRd(args[0]), 0b0010011)]; }
+    if (op === "snez") { need(args, 2, op); return [rvR(0, rvReg(args[1]), 0, 3, rvRd(args[0]), 0b0110011)]; }
     if (op === "li") {
       need(args, 2, op);
-      const rd = rvReg(args[0]);
-      const v = toInt32(parseNumber(args[1]));
-      if (fitsSigned(v, 12)) return [rvI(v & 0xfff, 0, 0, rd, 0b0010011)];
-      const lo = (v << 20) >> 20;
-      const hi = ((v - lo) >>> 12) & 0xfffff;
-      const lui = ((hi << 12) | (rd << 7) | 0b0110111) >>> 0;
-      if (lo === 0) return [lui];
-      return [lui, rvI(lo & 0xfff, rd, 0, rd, 0b0010011)];
+      const rd = rvRd(args[0]);
+      return rvLiSteps(toInt32(parseNumber(args[1]))).map(([o, n], k) => {
+        if (o === "addi") return rvI(n & 0xfff, k === 0 ? 0 : rd, 0, rd, 0b0010011);
+        if (o === "xori") return rvI(0xfff, rd, 4, rd, 0b0010011);
+        if (o === "ori") return rvI(n & 0xfff, rd, 6, rd, 0b0010011);
+        return rvR(0, n, rd, 1, rd, 0b0010011);                    // slli rd, rd, n
+      });
     }
 
     throw new Error(`Instrucción RISC-V no soportada en ensamblador: "${op}"`);

@@ -5,6 +5,8 @@
              if / else, while, do-while, for, break, continue, return
    No soporta: librerías (#include / printf / scanf...), funciones extra,
                arreglos ni punteros.
+   RISC-V: genera SOLO las 33 instrucciones de la CPU del proyecto (sin jal,
+           lui ni extensión M; x28/x29 reservados). * / % se hacen por software.
    -------------------------------------------------------------------- */
 (function (root) {
   'use strict';
@@ -451,31 +453,125 @@
     }
   }
 
-  function backendRiscv(E) {
-    const RR = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '%': 'rem',
-                 '&': 'and', '|': 'or', '^': 'xor', '<<': 'sll', '>>': 'sra' };
+  /* ----------------------------------------------------------------------
+     RISC-V para la CPU del proyecto (subconjunto de 33 instrucciones):
+       R: add sub and or xor sll srl sra slt sltu
+       I: addi andi ori xori slli srli srai slti sltiu
+       L: lb lh lw lbu lhu      S: sb sh sw
+       B: beq bne blt bge bltu bgeu
+     NO existen: jal, jalr, lui, auipc ni la extensión M (mul/div/rem).
+     Registros: x0 = 0 · x28 y x29 RESERVADOS (DEADBEEF / CAFEBABE).
+     Por eso:
+       - los saltos incondicionales son  beq x0, x0, etiqueta
+       - las constantes grandes se arman con addi + slli + ori (sin lui)
+       - * / % se generan en línea con ciclos de sumas/restas y desplazamientos
+         usando x1..x4 como registros de trabajo del compilador
+     ---------------------------------------------------------------------- */
+  function backendRiscv(E, ctx) {
+    const RR = { '+': 'add', '-': 'sub', '&': 'and', '|': 'or', '^': 'xor', '<<': 'sll', '>>': 'sra' };
+    const jump = (L) => E('beq', ['x0', 'x0', L]);
+    const [T1, T2, T3, T4] = ['x1', 'x2', 'x3', 'x4'];
+
+    // Secuencia para cargar una constante de 32 bits sin lui: trozos de 10/11/11 bits
+    function liSteps(val) {
+      const u = val >>> 0, c = [u >>> 22, (u >>> 11) & 2047, u & 2047];
+      let i = c.findIndex((x) => x !== 0);
+      const st = [['addi', c[i]]];
+      let pend = 0;
+      for (i++; i < 3; i++) {
+        pend += 11;
+        if (c[i] !== 0) { st.push(['slli', pend], ['ori', c[i]]); pend = 0; }
+      }
+      if (pend) st.push(['slli', pend]);
+      return st;
+    }
+    function li(rd, v) {
+      if (fits(v, 12)) return E('addi', [rd, 'x0', v]);
+      const direct = liSteps(v), inv = liSteps(~v);
+      const inverted = inv.length + 1 < direct.length;          // cargar ~v y luego xori -1
+      (inverted ? inv : direct).forEach(([op, n], k) => {
+        if (op === 'addi') E('addi', [rd, 'x0', n]);
+        else E(op, [rd, rd, n]);
+      });
+      if (inverted) E('xori', [rd, rd, -1]);
+    }
+
+    // a * b  (32 bits bajos): suma y desplazamiento
+    function mul(rd, a, b) {
+      const id = ctx.newId(), Lp = `mul_${id}`, Ls = `mul_sk_${id}`, Le = `mul_fin_${id}`;
+      E('addi', [T1, a, 0], 'multiplicando'); E('addi', [T2, b, 0], 'multiplicador'); E('addi', [T3, 'x0', 0], 'acumulador');
+      ctx.label(Lp);
+      E('beq', [T2, 'x0', Le]);
+      E('andi', [T4, T2, 1]);
+      E('beq', [T4, 'x0', Ls]);
+      E('add', [T3, T3, T1]);
+      ctx.label(Ls);
+      E('slli', [T1, T1, 1]);
+      E('srli', [T2, T2, 1]);
+      jump(Lp);
+      ctx.label(Le);
+      E('addi', [rd, T3, 0], 'resultado');
+    }
+
+    // a / b  y  a % b  (con signo, truncando hacia 0 como C). b == 0 -> -1 y a, como RISC-V
+    function divrem(isRem, rd, a, b) {
+      const id = ctx.newId();
+      const L = (n) => `${isRem ? 'rem' : 'div'}_${n}_${id}`;
+      E('bne', [b, 'x0', L('nz')], isRem ? 'a % b' : 'a / b');
+      if (isRem) E('addi', [rd, a, 0], 'divisor 0: resto = a'); else E('addi', [rd, 'x0', -1], 'divisor 0: -1');
+      jump(L('fin'));
+      ctx.label(L('nz'));
+      E('addi', [T1, a, 0], '|a|'); E('bge', [a, 'x0', L('pa')]); E('sub', [T1, 'x0', a]); ctx.label(L('pa'));
+      E('addi', [T2, b, 0], '|b|'); E('bge', [b, 'x0', L('pb')]); E('sub', [T2, 'x0', b]); ctx.label(L('pb'));
+      E('addi', [T4, 'x0', 1], 'bit'); E('addi', [T3, 'x0', 0], 'cociente');
+      ctx.label(L('al'));                                  // alinear divisor con el dividendo
+      E('bgeu', [T2, T1, L('go')]);
+      E('blt', [T2, 'x0', L('go')]);
+      E('slli', [T2, T2, 1]); E('slli', [T4, T4, 1]);
+      jump(L('al'));
+      ctx.label(L('go'));
+      ctx.label(L('lp'));                                  // resta y desplazamiento
+      E('beq', [T4, 'x0', L('dn')]);
+      E('bltu', [T1, T2, L('sk')]);
+      E('sub', [T1, T1, T2]); E('or', [T3, T3, T4]);
+      ctx.label(L('sk'));
+      E('srli', [T2, T2, 1]); E('srli', [T4, T4, 1]);
+      jump(L('lp'));
+      ctx.label(L('dn'));
+      if (isRem) {                                         // el resto toma el signo de a
+        E('bge', [a, 'x0', L('ps')]);
+        E('sub', [rd, 'x0', T1]); jump(L('fin'));
+        ctx.label(L('ps')); E('addi', [rd, T1, 0]);
+      } else {                                             // el cociente es negativo si los signos difieren
+        E('xor', [T2, a, b]);
+        E('bge', [T2, 'x0', L('ps')]);
+        E('sub', [rd, 'x0', T3]); jump(L('fin'));
+        ctx.label(L('ps')); E('addi', [rd, T3, 0]);
+      }
+      ctx.label(L('fin'));
+    }
+
     return {
-      name: 'RISC-V RV32I(+M)', cc: '#', zero: 'x0', ret: 'a0',
-      vars: ['x5', 'x6', 'x7', 'x28', 'x29', 'x30', 'x31', 'x8', 'x9',
-             'x18', 'x19', 'x20', 'x21', 'x22', 'x23', 'x24', 'x25', 'x26', 'x27'],
+      name: 'RISC-V RV32I (subconjunto de la CPU)', cc: '#', zero: 'x0', ret: 'a0',
+      vars: ['x5', 'x6', 'x7', 'x8', 'x9',
+             'x18', 'x19', 'x20', 'x21', 'x22', 'x23', 'x24', 'x25', 'x26', 'x27', 'x30', 'x31'],
       temps: ['x11', 'x12', 'x13', 'x14', 'x15', 'x16', 'x17'],
-      abi: { x5: 't0', x6: 't1', x7: 't2', x28: 't3', x29: 't4', x30: 't5', x31: 't6', x8: 's0', x9: 's1',
+      abi: { x5: 't0', x6: 't1', x7: 't2', x8: 's0', x9: 's1',
              x18: 's2', x19: 's3', x20: 's4', x21: 's5', x22: 's6', x23: 's7', x24: 's8', x25: 's9',
-             x26: 's10', x27: 's11', a0: 'x10' },
-      li(rd, v) {
-        if (fits(v, 12)) return E('addi', [rd, 'x0', v]);
-        const lo = (v << 20) >> 20;
-        const hi = ((v - lo) >>> 12) & 0xFFFFF;
-        E('lui', [rd, hex(hi)]);
-        if (lo !== 0) E('addi', [rd, rd, lo]);
-      },
+             x26: 's10', x27: 's11', x30: 't5', x31: 't6', a0: 'x10' },
+      li,
       mov: (rd, rs) => E('addi', [rd, rs, 0]),
       unary(op, rd, rs) {
         if (op === '-') E('sub', [rd, 'x0', rs]);
         else if (op === '~') E('xori', [rd, rs, -1]);
         else E('sltiu', [rd, rs, 1]);
       },
-      binop(op, rd, a, b) { E(RR[op], [rd, a, b]); },
+      binop(op, rd, a, b) {
+        if (op === '*') return mul(rd, a, b);
+        if (op === '/') return divrem(false, rd, a, b);
+        if (op === '%') return divrem(true, rd, a, b);
+        E(RR[op], [rd, a, b]);
+      },
       binopImm(op, rd, a, v) {
         if (op === '+' && fits(v, 12)) return E('addi', [rd, a, v]), true;
         if (op === '-' && fits(-v, 12)) return E('addi', [rd, a, -v]), true;
@@ -498,7 +594,7 @@
         }
       },
       branchNZ: (r, L, ifTrue) => E(ifTrue ? 'bne' : 'beq', [r, 'x0', L]),
-      jump: (L) => E('jal', ['x0', L])
+      jump
     };
   }
 
@@ -624,7 +720,8 @@
       this.loops = [];
       this.decls = [];
       this.finUsed = false;
-      this.be = BACKENDS[isa]((op, args, c) => this.emit(op, args, c));
+      this.be = BACKENDS[isa]((op, args, c) => this.emit(op, args, c),
+                              { label: (n) => this.label(n), newId: () => this.newId() });
     }
     emit(op, args, comment) {
       const c = comment !== undefined ? comment : this.note;
