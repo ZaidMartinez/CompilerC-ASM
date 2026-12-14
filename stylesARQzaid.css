@@ -474,12 +474,22 @@ body::after {
 }
 .compile-error {
   margin-top: 10px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid #ff5f56;
-  background: rgba(255, 95, 86, .12);
-  color: #ffb4ae;
-  font-size: .82rem;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid #ff4d4d;
+  background: rgba(255, 77, 77, .12);
+  color: #ff9b9b;
+  font-size: .8rem;
+  line-height: 1.45;
+}
+.compile-error[hidden] {
+  display: none;
+}
+.btn-compile.is-blocked {
+  opacity: .42;
+  cursor: not-allowed;
+  filter: grayscale(.5);
+  pointer-events: none;
 }
 .hint b, .hint code { color: var(--text); }
 
