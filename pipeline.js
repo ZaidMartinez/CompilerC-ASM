@@ -195,10 +195,15 @@
         setPaneStatus("vhdl", true);
       }
     } catch (err) {
-      const msg = err.message || String(err);
-      renderVhdlMessage(isa, `Error al generar VHDL: ${msg}`);
+      const count = err && Array.isArray(err.errors) ? err.errors.length : 1;
+      const where = err && err.line && count === 1 ? `línea ${err.line}: ` : "";
+      const detail = count > 1 ? `${count} errores en C (ver pestaña ASM)` : `${where}${err.message || err}`;
+      const msg = `No hay salida: falló la compilación de C (${detail})`;
+      renderBinaryMessage(isa, msg);
+      renderVhdlMessage(isa, msg);
+      setPaneStatus("bin", false);
       setPaneStatus("vhdl", false);
-      return { error: { stage: "vhdl", message: msg } };
+      return { error: { stage: "c", message: err.message || String(err) } };
     }
 
     return { error: null };
